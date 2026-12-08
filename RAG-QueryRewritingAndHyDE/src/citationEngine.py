@@ -21,7 +21,11 @@ modelNLI = cross_encoder.CrossEncoder(
             model_name_or_path="cross-encoder/nli-MiniLM2-L6-H768",
             device="cpu"
         )
-nlp = spacy.load("en_core_web_sm")
+try:
+    nlp = spacy.load("en_core_web_sm")
+except OSError:
+    nlp = spacy.blank("en")
+    nlp.add_pipe("sentencizer")
 
 def check_answer_claims(draftAnswer:str,originalDocs : list[Document]):
     """Return supported and unsupported answer sentences with model scores."""
@@ -79,5 +83,4 @@ def check_answer_claims(draftAnswer:str,originalDocs : list[Document]):
 
         return citations,unsupported
     except Exception as e:
-        print(e)
         raise e

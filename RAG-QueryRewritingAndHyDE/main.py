@@ -1,26 +1,8 @@
-"""Run the interactive retrieval-augmented question-answering program.
+"""Terminal chat using the same RAG service as the React application."""
 
-Startup loads document chunks and builds the BM25 and FAISS retrievers. For
-each question, hybrid retrieval selects context and the LLM writes an answer.
-When context is available, the citation checker labels answer sentences with
-supporting chunks or as unsupported. The loop ends when the user types ``exit``.
-
-inspect_nli_model is a manual diagnostic helper; main does not call it.
-"""
-
-from dotenv import load_dotenv
-# Load the API key before importing modules that create OpenAI clients.
-load_dotenv()
-from src.retriever_bm25 import build_bm25_index
-from src.retriever_faiss import get_faiss_retriever
-from src.loader import load_document_chunks
-from src.hybrid_retriever import retrieve_context
-from src.llmResponse import generate_answer
-from src.citationEngine import check_answer_claims
-from langchain_core.documents import Document
+from src.rag_service import RagService
 from sentence_transformers import CrossEncoder
 import numpy as np
-import re
 
 def inspect_nli_model():
     """Manually inspect the NLI model's scores and label order on one example."""
@@ -50,54 +32,25 @@ def inspect_nli_model():
 def main():
     """Build the retrievers once, then answer questions until the user exits."""
     try:
-        #chunks = load_document_chunks()
-        #vectorStore = getReteriever(chunks)
-        #docs = vectorStore.invoke(query)
-        #for doc in docs:
-        #    print(doc)
-        #inspect_nli_model()
-        #return
-        print("start")
-        # BM25 and FAISS both use the same loaded document chunks.
-        documents = load_document_chunks()
-        print("1")
-        bm25Reteriever = build_bm25_index(documents)
-        print("2")
-        vectorReteriver = get_faiss_retriever(documents)
-        print("3")
+        service = RagService()
         while True:
-            print("--------------------------")
-            print("--------------------------")
-            inputQ =input("Enter your query [For stop enter exit] : ")
-
-            if inputQ.lower() == "exit":
+            question = input("Enter your query [exit/reset] : ").strip()
+            if question.lower() == "exit":
                 break
+            if question.lower() == "reset":
+                service.reset()
+                print("Conversation cleared.")
+                continue
+            if not question:
+                continue
+            turn = service.ask(question)
+            print(turn["answer"])
+            for source in turn["sources"]:
+                page = f', page {source["page_number"]}' if source["page_number"] else ""
+                print(f'Source: {source["file_name"]}{page}')
 
-           
-            # Combine keyword and vector matches, then keep relevant sentences.
-            distilDocs = retrieve_context(inputQ,bm25Reteriever,vectorReteriver,documents)
-            
-            # Use selected document text as the context for the answer model.
-            contextDocs:list[str] =[]
-            for doc in distilDocs:                
-                contextDocs.append(doc.page_content)
-                
-
-            draftAnser = generate_answer(inputQ,contextDocs,"user-123")
-            print(draftAnser)
-
-            # Check each answer sentence against the retrieved documents.
-            if contextDocs:
-                citationResult, unsupportedResult = check_answer_claims(str(draftAnser), distilDocs)
-                for claim in citationResult:
-                    print(f'Claim {claim["claimID"]}: {claim["claim"]} [Source: {claim["chunkID"]}]')
-                for claim in unsupportedResult:
-                    print(f'Unsupported claim {claim["claimID"]}: {claim["claim"]}')
-        
-        print("------------End--------------")
-
-    except Exception as e:
-        print(e)
+    except Exception:
+        print("The application could not complete the request. Check the local setup.")
     
 
 

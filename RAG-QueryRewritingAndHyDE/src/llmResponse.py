@@ -59,6 +59,53 @@ def get_session_history(session_id:str) -> InMemoryChatMessageHistory:
 
         return store[session_id]
 
+def get_retrieval_query(question: str, session_id: str) -> str:
+        """Rewrite a follow-up as a standalone question for document search."""
+        history = get_session_history(session_id)
+        if not any(message.type == "human" for message in history.messages):
+            return question
+
+        recent = "\n".join(
+            f"{message.type}: {message.content}" for message in history.messages[-4:]
+        )
+        rewrite_prompt = ChatPromptTemplate.from_messages([
+            ("system", """Rewrite the current question as one standalone search question.
+Use the conversation only to resolve references such as "it" or "what about".
+If the current question starts a new topic, keep that new topic.
+Do not answer the question or add facts that were not stated.
+Return only the rewritten question."""),
+            ("human", """Earlier summary:
+{summary}
+
+Recent conversation:
+{recent}
+
+Current question: {question}"""),
+        ])
+        response = basellm.invoke(rewrite_prompt.format_messages(
+            summary=summaries.get(session_id, ""),
+            recent=recent,
+            question=question,
+        ))
+        return response.content.strip() or question
+
+def record_exchange(session_id: str, question: str, answer: str) -> None:
+        """Save one visible question and its final answer in conversation memory."""
+        history = get_session_history(session_id)
+        history.add_user_message(question)
+        history.add_ai_message(answer)
+
+def reset_session(session_id: str) -> None:
+        """Forget both recent messages and the older conversation summary."""
+        store.pop(session_id, None)
+        summaries.pop(session_id, None)
+
+def replace_last_answer(session_id: str, answer: str) -> None:
+        """Keep only the checked answer in conversation memory."""
+        history = get_session_history(session_id)
+        if history.messages and history.messages[-1].type == "ai":
+            history.messages[-1].content = answer
+
 def summarize_and_format_history(session_id: str, currentSessionStore):
     """Summarize older messages and format the recent ones for the prompt."""
     if len(currentSessionStore.messages) > 5:
@@ -109,10 +156,8 @@ def generate_answer(userQuery:str,context:list[str], session_id : str):
         content = ragChain.invoke(userQuery)
 
         # Save this exchange only after the model produced an answer.
-        currentSessionStore.add_user_message(userQuery)
-        currentSessionStore.add_ai_message(content)
+        record_exchange(session_id, userQuery, content)
 
         return content
     except Exception as e:
-          print(e)
           raise e

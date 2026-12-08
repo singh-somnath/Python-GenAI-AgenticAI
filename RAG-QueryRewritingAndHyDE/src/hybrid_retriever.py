@@ -25,7 +25,12 @@ model = cross_encoder.CrossEncoder(
     model_name_or_path="cross-encoder/ms-marco-MiniLM-L-6-v2",
     device="cpu"
 )
-nlp = spacy.load("en_core_web_sm")
+try:
+    nlp = spacy.load("en_core_web_sm")
+except OSError:
+    # Sentence splitting still works when the optional spaCy model is absent.
+    nlp = spacy.blank("en")
+    nlp.add_pipe("sentencizer")
 
 def select_relevant_sentences(query:str, docs:list[Document]):
     """Shorten selected Documents to their three most relevant sentences.
@@ -71,7 +76,6 @@ def select_relevant_sentences(query:str, docs:list[Document]):
         
         return distilarDocs
     except Exception as e:
-        print(e)
         raise e
 
 def rerank_with_cross_encoder(query:str, docs:list[tuple[Document, float]]):
@@ -93,13 +97,12 @@ def rerank_with_cross_encoder(query:str, docs:list[tuple[Document, float]]):
         reverse= True 
     )   
 
-    print("MS-MARCO score + chunkID for the top 5")
+    top_docs = []
     for (doc, _), score in ranked[:5]:
-         print(doc.metadata["chunkID"], score)
-
-    print("______________________________________====")
-
-    return select_relevant_sentences(query,[doc for (doc, _), _ in ranked[:5]])
+        # Keep the score for later relevance checks without changing the order.
+        doc.metadata["rerank_score"] = float(score)
+        top_docs.append(doc)
+    return select_relevant_sentences(query, top_docs)
     
 def fuse_and_rerank(query,result_list,k=60):
     """Merge ranked FAISS and BM25 lists by chunk ID, then rerank them.
