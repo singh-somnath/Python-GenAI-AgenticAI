@@ -1,0 +1,64 @@
+"""Build or reuse a FAISS vector index for document chunks.
+
+Chunks are embedded with the configured OpenAI model and saved under this
+project's store directory. A fingerprint of the model, chunk text, and source
+details is saved beside the index. get_faiss_retriever rebuilds the index
+when that fingerprint changes; otherwise it loads the local saved index.
+
+The returned retriever searches the top ten vector matches for each query.
+"""
+
+from langchain_community.vectorstores import FAISS
+from langchain_openai import OpenAIEmbeddings
+import hashlib
+import os
+from pathlib import Path
+from dotenv import load_dotenv
+
+load_dotenv()
+# The embedding model must match the model used to build the saved index.
+apiKey = os.getenv("OPENAI_API_KEY")
+EMBEDDING_MODEL = "text-embedding-3-small"
+embeddingModel = OpenAIEmbeddings(model=EMBEDDING_MODEL, api_key=apiKey)
+
+# Keep the index and its fingerprint at a fixed location in this project.
+FAISS_STORE = Path(__file__).resolve().parents[1] / "store" / "vectorDbFaissOpenAI"
+HASH_FILE = FAISS_STORE / "chunks.sha256"
+
+def hash_chunks(chunks):
+    """Fingerprint searchable text and source details, ignoring load times."""
+    digest = hashlib.sha256(EMBEDDING_MODEL.encode("utf-8"))
+    for chunk in chunks:
+        for value in (
+            chunk.page_content,
+            chunk.metadata.get("source", ""),
+            chunk.metadata.get("file_hash", ""),
+            chunk.metadata.get("chunkID", ""),
+            chunk.metadata.get("page_number", ""),
+        ):
+            digest.update(str(value).encode("utf-8"))
+            digest.update(b"\0")
+    return digest.hexdigest()
+
+def get_faiss_retriever(chunks):
+    """Rebuild a changed index or load the saved one, then search its top ten."""
+    if not chunks:
+        raise ValueError("chunks required for FAISS")
+
+    chunksHash = hash_chunks(chunks)
+    savedHash = HASH_FILE.read_text(encoding="utf-8").strip() if HASH_FILE.is_file() else ""
+
+    # Save the new fingerprint only after the index is written successfully.
+    if savedHash != chunksHash:
+         vDB = FAISS.from_documents(chunks, embeddingModel)
+         vDB.save_local(str(FAISS_STORE))
+         HASH_FILE.write_text(chunksHash, encoding="utf-8")
+    else:
+         # The saved index is created and loaded only from this local project path.
+         vDB = FAISS.load_local(
+              str(FAISS_STORE),
+              embeddings=embeddingModel,
+              allow_dangerous_deserialization=True
+              )
+        
+    return vDB.as_retriever(search_kwargs={"k": 10})

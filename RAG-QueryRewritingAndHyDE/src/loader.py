@@ -1,4 +1,13 @@
-"""Document loading pipeline: parse -> normalize -> chunk -> enrich metadata."""
+"""Load TXT and PDF files into document chunks for retrieval.
+
+load_document_chunks scans a data directory and chooses a parser by file
+extension. Text is normalized before RecursiveCharacterTextSplitter creates
+overlapping chunks. Source metadata, page numbers where available, chunk IDs,
+and size counts are attached so later stages can retrieve and cite chunks.
+
+Unsupported or unreadable files are skipped. The result is a list of
+LangChain Documents ready for the BM25 and FAISS retrievers.
+"""
 
 from __future__ import annotations
 
@@ -10,34 +19,15 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from math import ceil
 from pathlib import Path
 
-from langchain_community.document_loaders import (
-    BSHTMLLoader,
-    CSVLoader,
-    PyPDFLoader,
-    TextLoader,
-)
+from langchain_community.document_loaders import PyPDFLoader, TextLoader
 from langchain_core.documents import Document
-from langchain_text_splitters import (
-    MarkdownHeaderTextSplitter,
-    RecursiveCharacterTextSplitter,
-)
+from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 logger = logging.getLogger(__name__)
 
-MARKDOWN_EXTENSIONS = {".md", ".markdown"}
-
-MARKDOWN_HEADERS = [
-    ("#", "h1"),
-    ("##", "h2"),
-    ("###", "h3"),
-    ("####", "h4"),
-    ("#####", "h5"),
-    ("######", "h6"),
-]
-
+# These patterns clean extracted text while keeping paragraph breaks.
 _CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _INLINE_SPACES = re.compile(r"[^\S\n]+")
 _MULTI_BLANK_LINES = re.compile(r"\n{3,}")
@@ -46,7 +36,7 @@ _HYPHEN_LINE_BREAK = re.compile(r"(?<=\w)-\n(?=\w)")
 
 @dataclass(frozen=True)
 class ChunkingConfig:
-    """Knobs for the chunking stage."""
+    """Chunk size, overlap, and minimum length used during ingestion."""
 
     chunk_size: int = 500
     chunk_overlap: int = 100
@@ -55,6 +45,7 @@ class ChunkingConfig:
     tiktoken_encoding: str = "cl100k_base"
 
     def __post_init__(self) -> None:
+        """Reject overlap values that would make chunking invalid."""
         if self.chunk_overlap >= self.chunk_size:
             raise ValueError("chunk_overlap must be smaller than chunk_size")
 
@@ -75,7 +66,7 @@ def count_tokens(text: str) -> int:
 
 
 def normalize_text(text: str) -> str:
-    """Fix unicode glitches, hyphenated line breaks and messy whitespace."""
+    """Standardize Unicode and whitespace before splitting text into chunks."""
     text = unicodedata.normalize("NFKC", text)
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     text = text.replace("\u00ad", "").replace("\u200b", "")
@@ -92,72 +83,18 @@ def normalize_text(text: str) -> str:
 
 
 def load_text_file(path: Path) -> list[Document]:
-    """Text files, with encoding auto-detection."""
+    """Load a TXT file, detecting its encoding if UTF-8 fails."""
     return TextLoader(str(path), encoding="utf-8", autodetect_encoding=True).load()
 
 
 def load_pdf_file(path: Path) -> list[Document]:
-    """One Document per page, with headers/footers repeated on almost every page removed."""
-    pages = PyPDFLoader(str(path), mode="page").load()
-    if len(pages) < 3:
-        return pages
-
-    line_counts = Counter(
-        stripped
-        for page in pages
-        for stripped in {
-            line.strip().casefold() for line in page.page_content.split("\n")
-        }
-        if 0 < len(stripped) <= 120
-    )
-    threshold = max(3, ceil(0.9 * len(pages)))
-    repeated = {line for line, count in line_counts.items() if count >= threshold}
-
-    kept_pages = []
-    for page in pages:
-        lines = [
-            line
-            for line in page.page_content.split("\n")
-            if line.strip().casefold() not in repeated
-        ]
-        if "\n".join(lines).strip():
-            page.page_content = "\n".join(lines)
-            kept_pages.append(page)
-    if repeated:
-        logger.info("Removed %d repeated page lines from %s", len(repeated), path.name)
-    return kept_pages
+    """Load one Document per PDF page."""
+    return PyPDFLoader(str(path), mode="page").load()
 
 
-def load_markdown_file(path: Path) -> list[Document]:
-    """Markdown is read as-is; headings are handled by the chunker."""
-    return [
-        Document(
-            page_content=path.read_text(encoding="utf-8", errors="replace"),
-            metadata={"source": str(path)},
-        )
-    ]
-
-
-def load_html_file(path: Path) -> list[Document]:
-    """HTML pages, keeping the parsed <title> in metadata."""
-    return BSHTMLLoader(str(path), open_encoding="utf-8").load()
-
-
-def load_csv_file(path: Path) -> list[Document]:
-    """One Document per row, with column names inline."""
-    return CSVLoader(str(path), autodetect_encoding=True).load()
-
-
+# Only these file extensions are accepted by load_document_chunks.
 PARSERS: dict[str, Callable[[Path], list[Document]]] = {
     ".txt": load_text_file,
-    ".log": load_text_file,
-    ".text": load_text_file,
-    ".rst": load_text_file,
-    ".md": load_markdown_file,
-    ".markdown": load_markdown_file,
-    ".html": load_html_file,
-    ".htm": load_html_file,
-    ".csv": load_csv_file,
     ".pdf": load_pdf_file,
 }
 
@@ -169,10 +106,10 @@ PARSERS: dict[str, Callable[[Path], list[Document]]] = {
 
 def split_chunks(
     documents: list[Document],
-    is_markdown: bool,
     config: ChunkingConfig,
 ) -> list[Document]:
-    """Split documents on paragraph/sentence boundaries; markdown also splits on headings."""
+    """Split documents with overlap so related text stays together."""
+    # Try larger boundaries first; fall back to individual characters if needed.
     separators = ["\n\n", "\n", ". ", " ", ""]
     if config.use_token_chunking:
         splitter = RecursiveCharacterTextSplitter.from_tiktoken_encoder(
@@ -190,27 +127,7 @@ def split_chunks(
             add_start_index=True,
         )
 
-    if not is_markdown:
-        return splitter.split_documents(documents)
-
-    heading_splitter = MarkdownHeaderTextSplitter(
-        headers_to_split_on=MARKDOWN_HEADERS,
-        strip_headers=False,
-    )
-    chunks: list[Document] = []
-    for doc in documents:
-        for section in heading_splitter.split_text(doc.page_content):
-            metadata = {**doc.metadata, **section.metadata}
-            trail = [
-                section.metadata[key]
-                for _, key in MARKDOWN_HEADERS
-                if section.metadata.get(key)
-            ]
-            if trail:
-                metadata["section"] = " > ".join(trail)
-            content = Document(page_content=section.page_content, metadata=metadata)
-            chunks.extend(splitter.split_documents([content]))
-    return chunks
+    return splitter.split_documents(documents)
 
 
 # --------------------------------------------------------------------------- #
@@ -218,8 +135,8 @@ def split_chunks(
 # --------------------------------------------------------------------------- #
 
 
-def file_metadata(path: Path) -> dict:
-    """Fingerprint of the source file, attached to every chunk of that file."""
+def get_file_metadata(path: Path) -> dict:
+    """Collect source details and a content hash for every chunk's metadata."""
     stat = path.stat()
     return {
         "source": str(path),
@@ -238,7 +155,8 @@ def file_metadata(path: Path) -> dict:
 
 
 def enrich_chunks(chunks: list[Document], config: ChunkingConfig) -> list[Document]:
-    """Number every chunk, add size metrics and drop tiny fragments."""
+    """Add chunk IDs and sizes, then drop small split-off fragments."""
+    # Count chunks per loaded document before assigning sequence numbers.
     per_doc_total = Counter(chunk.metadata["docID"] for chunk in chunks)
     per_doc_seen: Counter[int] = Counter()
     kept: list[Document] = []
@@ -268,16 +186,17 @@ def enrich_chunks(chunks: list[Document], config: ChunkingConfig) -> list[Docume
 # --------------------------------------------------------------------------- #
 
 
-def getDocumentsChunks(
+def load_document_chunks(
     data_dir: str | Path = "./data",
     config: ChunkingConfig | None = None,
 ) -> list[Document]:
-    """Load every supported file in data_dir and return chunks ready for retrieval."""
+    """Load TXT and PDF files, clean them, and return searchable chunks."""
     config = config or ChunkingConfig()
     root = Path(data_dir)
     if not root.is_dir():
         raise FileNotFoundError(f"data directory not found: {root}")
 
+    # Sort files so document IDs remain predictable across runs.
     files = sorted(
         p for p in root.iterdir() if p.is_file() and not p.name.startswith(".")
     )
@@ -304,7 +223,8 @@ def getDocumentsChunks(
             logger.warning("No usable content in %s", path)
             continue
 
-        info = file_metadata(path)
+        # Attach source details before splitting so every chunk inherits them.
+        info = get_file_metadata(path)
         for doc in documents:
             doc_id += 1
             doc.metadata.update(info)
@@ -312,9 +232,9 @@ def getDocumentsChunks(
             if isinstance(doc.metadata.get("page"), int):
                 doc.metadata["page_number"] = doc.metadata["page"] + 1
 
-        is_markdown = path.suffix.lower() in MARKDOWN_EXTENSIONS
-        chunks.extend(split_chunks(documents, is_markdown, config))
+        chunks.extend(split_chunks(documents, config))
 
+    # Add chunk IDs used later by retrieval and citations.
     enriched = enrich_chunks(chunks, config)
     logger.info(
         "Ingested %d chunks from %d documents in %s", len(enriched), doc_id, root

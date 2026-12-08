@@ -1,3 +1,14 @@
+"""Check answer sentences against retrieved chunks for citation support.
+
+check_answer_claims treats each sentence of the draft answer as one claim.
+The NLI cross encoder compares every claim with each retrieved Document and
+selects the chunk with the highest entailment score. A score threshold marks
+the claim as supported or unsupported.
+
+The function returns separate supported and unsupported claim lists. main.py
+prints those results alongside the generated answer.
+"""
+
 from sentence_transformers import cross_encoder
 from langchain_core.documents import Document
 import spacy
@@ -5,17 +16,22 @@ import numpy as np
 from scipy.special import softmax
 import re
 
+# Reuse the NLI and sentence-splitting models across answers.
 modelNLI = cross_encoder.CrossEncoder(
             model_name_or_path="cross-encoder/nli-MiniLM2-L6-H768",
             device="cpu"
         )
+nlp = spacy.load("en_core_web_sm")
 
-def citation(userQuery:str,draftAnswer:str,originalDocs : list[Document]):
+def check_answer_claims(draftAnswer:str,originalDocs : list[Document]):
+    """Return supported and unsupported answer sentences with model scores."""
+    if not originalDocs:
+        return [], []
+
     try:
-
-        nlp = spacy.load("en_core_web_sm")        
         doc = nlp(draftAnswer)
 
+        # Treat each sentence as one claim for this simple citation check.
         claims = [s.text for s in list(doc.sents) if s.text.strip()]   
         citations=[]
         unsupported = []
@@ -23,23 +39,24 @@ def citation(userQuery:str,draftAnswer:str,originalDocs : list[Document]):
 
         for claimID,claim in enumerate(claims,start=1):
             
+            # NLI compares a document chunk (premise) with a claim (hypothesis).
             pairs =[(re.sub(r"\s+"," ",doc.page_content),claim) for doc in originalDocs]
            
             scores = modelNLI.predict(pairs,batch_size=32, convert_to_numpy=True)
             
             probabilities = softmax(scores, axis=1)
 
-            # Entailment is index 1
+            # This model's class order uses column 1 for entailment.
             entailment_scores = probabilities[:, 1]
 
-            # Best supporting chunk
+            # Assign the claim to the chunk with the strongest entailment score.
             bestEntailmentIndex = np.argmax(entailment_scores)
 
-            bbestEntailmentScore = probabilities[bestEntailmentIndex][1]
+            bestEntailmentScore = probabilities[bestEntailmentIndex][1]
             bestContradictionScore = probabilities[bestEntailmentIndex][0]
-            bestNeutralScore = probabilities[bestEntailmentIndex][2]
 
-            if bbestEntailmentScore >= 0.75 and bbestEntailmentScore > bestContradictionScore:
+            # The threshold is a heuristic for deciding whether to cite a chunk.
+            if bestEntailmentScore >= 0.75 and bestEntailmentScore > bestContradictionScore:
                 bestDoc = originalDocs[bestEntailmentIndex]
 
                 citations.append({
@@ -47,27 +64,20 @@ def citation(userQuery:str,draftAnswer:str,originalDocs : list[Document]):
                     "claim": claim,
                     "status":"supported",
                     "chunkID": bestDoc.metadata["chunkID"],
-                    "entailmentScore": float(bbestEntailmentScore),
-                    "maxContradictionScore" : float(bestContradictionScore),
+                    "entailmentScore": float(bestEntailmentScore),
+                    "contradictionScore" : float(bestContradictionScore),
                     "document": bestDoc
                 })
-
-                print(f'[NLI] Chunk ID :{bestDoc.metadata["chunkID"]} | Status : Supported | Entailment Score : {float(bbestEntailmentScore)} | Contradict Score : {float(bestContradictionScore)} ')
             else:
                 unsupported.append({
                     "claimID": claimID,
                     "claim": claim,
                     "status":"unsupported",
-                    "entailmentScore": float(bbestEntailmentScore),
-                    "maxContradictionScore" : float(bestContradictionScore)
+                    "entailmentScore": float(bestEntailmentScore),
+                    "contradictionScore" : float(bestContradictionScore)
                 })
-                print(f'[NLI] Claim :{claim[:100]} | Status : Unsupported | Entailment Score : {float(bbestEntailmentScore)} | Contradict Score : {float(bestContradictionScore)} ')
 
         return citations,unsupported
     except Exception as e:
         print(e)
         raise e
-
-
-
-    

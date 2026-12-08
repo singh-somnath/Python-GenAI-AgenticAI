@@ -1,17 +1,29 @@
+"""Run the interactive retrieval-augmented question-answering program.
+
+Startup loads document chunks and builds the BM25 and FAISS retrievers. For
+each question, hybrid retrieval selects context and the LLM writes an answer.
+When context is available, the citation checker labels answer sentences with
+supporting chunks or as unsupported. The loop ends when the user types ``exit``.
+
+inspect_nli_model is a manual diagnostic helper; main does not call it.
+"""
+
 from dotenv import load_dotenv
+# Load the API key before importing modules that create OpenAI clients.
 load_dotenv()
-from src.reteriever_BM25 import getBM25
-from src.reteriever_FAISS import getFaissReteriever
-from src.loader import getDocumentsChunks
-from src.multiLevelReteriver import multiLevelReteriever
-from src.llmResponse import askLLM
-from src.citationEngine import citation
+from src.retriever_bm25 import build_bm25_index
+from src.retriever_faiss import get_faiss_retriever
+from src.loader import load_document_chunks
+from src.hybrid_retriever import retrieve_context
+from src.llmResponse import generate_answer
+from src.citationEngine import check_answer_claims
 from langchain_core.documents import Document
 from sentence_transformers import CrossEncoder
 import numpy as np
 import re
 
-def test():
+def inspect_nli_model():
+    """Manually inspect the NLI model's scores and label order on one example."""
     modelNLI = CrossEncoder(
         "cross-encoder/nli-MiniLM2-L6-H768",
         device="cpu"
@@ -36,18 +48,23 @@ def test():
     print("Prediction:", modelNLI.model.config.id2label[np.argmax(scores[0])])
 
 def main():
+    """Build the retrievers once, then answer questions until the user exits."""
     try:
-        #chunks = getDocumentsChunks()
+        #chunks = load_document_chunks()
         #vectorStore = getReteriever(chunks)
         #docs = vectorStore.invoke(query)
         #for doc in docs:
         #    print(doc)
-        #test()
+        #inspect_nli_model()
         #return
-        documents = getDocumentsChunks()
-        
-        bm25Reteriever = getBM25(documents)
-        vectorReteriver = getFaissReteriever(documents)
+        print("start")
+        # BM25 and FAISS both use the same loaded document chunks.
+        documents = load_document_chunks()
+        print("1")
+        bm25Reteriever = build_bm25_index(documents)
+        print("2")
+        vectorReteriver = get_faiss_retriever(documents)
+        print("3")
         while True:
             print("--------------------------")
             print("--------------------------")
@@ -57,40 +74,25 @@ def main():
                 break
 
            
-            distilDocs = multiLevelReteriever(inputQ,bm25Reteriever,vectorReteriver,documents)
+            # Combine keyword and vector matches, then keep relevant sentences.
+            distilDocs = retrieve_context(inputQ,bm25Reteriever,vectorReteriver,documents)
             
+            # Use selected document text as the context for the answer model.
             contextDocs:list[str] =[]
             for doc in distilDocs:                
                 contextDocs.append(doc.page_content)
                 
 
-            #print("Response : ")
-            draftAnser = askLLM(inputQ,contextDocs,"user-123")
-           
-            if len(contextDocs) > 0:
-                citationResult,unsupportedResult = citation(inputQ,str(draftAnser),distilDocs)
-                supportedClaims = []
-                print("**************************************")
-                if len(citationResult) > 0 :
-                    print("citation")
-                    chunkIDList=[]
-                    for c in citationResult:
-                        if c["chunkID"] not in chunkIDList:
-                            supportedClaims.append(c)
-                            #print("CLAIM:", c["claimID"])
-                            #print("CLAIM:", c["claim"][:100] + "..." if len(c["claim"]) > 100 else c["claim"] )
-                            #print("STATUS", c["status"])
-                            #print("ENTAILMENT:", c["entailmentScore"])
-                            #print("CONTRADICTION:", c["maxContradictionScore"])
-                            #print("CHUNK:",c["chunkID"])
-                            #print("XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX")
-                            chunkIDList.append(c["chunkID"])
+            draftAnser = generate_answer(inputQ,contextDocs,"user-123")
+            print(draftAnser)
 
-                    print("\n\n".join([f'{s["document"].page_content} [Source : { s["chunkID"]} ]' for s in supportedClaims]))
-                else:
-                    print(draftAnser)
-            else:
-                print(draftAnser)
+            # Check each answer sentence against the retrieved documents.
+            if contextDocs:
+                citationResult, unsupportedResult = check_answer_claims(str(draftAnser), distilDocs)
+                for claim in citationResult:
+                    print(f'Claim {claim["claimID"]}: {claim["claim"]} [Source: {claim["chunkID"]}]')
+                for claim in unsupportedResult:
+                    print(f'Unsupported claim {claim["claimID"]}: {claim["claim"]}')
         
         print("------------End--------------")
 

@@ -342,13 +342,13 @@ main.py:
 src/loader.py:
   Loads files, cleans text, chunks content, adds metadata.
 
-src/reteriever_BM25.py:
+src/retriever_bm25.py:
   Keyword-based retrieval.
 
-src/reteriever_FAISS.py:
+src/retriever_faiss.py:
   Semantic vector retrieval with FAISS.
 
-src/multiLevelReteriver.py:
+src/hybrid_retriever.py:
   Hybrid retrieval, fusion, reranking, compression.
 
 src/llmResponse.py:
@@ -416,7 +416,7 @@ Can I trace every chunk back to the original document?
 Project usage:
 
 ```python
-documents = getDocumentsChunks("./data")
+documents = load_document_chunks("./data")
 print(len(documents))
 print(documents[0].page_content[:300])
 print(documents[0].metadata)
@@ -2483,7 +2483,7 @@ for i, chunk in enumerate(chunks, start=1):
 This is the compact implementation shape:
 
 ```python
-documents = getDocumentsChunks("./data")
+documents = load_document_chunks("./data")
 
 bm25_docs = retrieve_with_bm25(query, documents, top_k=RAG_CONFIG["bm25_top_k"])
 vector_docs = vector_retriever.invoke(query)
