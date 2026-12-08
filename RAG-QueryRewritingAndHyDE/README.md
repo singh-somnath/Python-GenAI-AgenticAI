@@ -2,8 +2,27 @@
 
 This project answers questions from PDF and TXT files in the local `data/` folder.
 It uses BM25 and FAISS search, reranks the results, checks answer claims, and
-shows the source documents. The React chat and the terminal program use the
+shows numbered source citations. The React chat and the terminal program use the
 same Python RAG service.
+
+## How answers are built
+
+1. The loader reads local PDF and TXT files, splits them into chunks, and keeps
+   each chunk's file name, page number when available, and chunk ID.
+2. FAISS semantic search and BM25 keyword search find candidate chunks. The
+   results are combined, reranked, and shortened for the answer context.
+3. Follow-up questions use recent conversation to form a standalone search
+   question. The answer still responds to the user's original wording.
+4. The model drafts an answer from the retrieved context. A local claim checker
+   matches each sentence to a supporting chunk. The app adds a number such as
+   `[1]` after each accepted sentence and shows the matching file and page below.
+5. If no context is found or any sentence fails the support check, the app says
+   the information was not found and shows no sources. Provider failures appear
+   as errors rather than as a not-found answer.
+
+The support check uses a model and a heuristic threshold. A citation helps you
+trace an answer to a chunk, but you should verify important answers in the
+original document.
 
 ## Setup
 
@@ -18,10 +37,9 @@ The reranking models download from Hugging Face on first use. The optional
 sentencizer is used if it is not installed.
 
 The documents and FAISS index remain on this computer. OpenAI receives document
-text for embeddings and retrieved context for answers. Conversation summaries
-are also sent to OpenAI. Use only documents approved for this processing.
-Follow-up questions use one additional OpenAI call to rewrite the search query
-from recent conversation. Conversation memory is cleared by reset or API restart.
+text for embeddings, plus retrieved context and conversation text for answers,
+follow-up query rewriting, and summaries. Use only documents approved for this
+processing. Conversation memory is cleared by reset or API restart.
 
 ## Run
 
@@ -41,7 +59,9 @@ npm run dev
 Open the local URL printed by Vite. The app currently has one in-memory
 conversation for one local user. Restarting the API clears it. There is no
 authentication or document-level access control, so keep the API bound to
-`127.0.0.1`.
+`127.0.0.1`. The React UI provides chat history, numbered sources, a reset
+confirmation, and connection or answer error feedback. Its main components
+are in `frontend/src/components/`.
 
 The terminal version is available with `uv run python main.py`.
 
@@ -53,3 +73,8 @@ uv run ruff check main.py api.py src tests
 cd frontend
 npm run build
 ```
+
+These checks passed after the citation update. A live end-to-end answer still
+needs verification: the last API startup attempt encountered an OpenAI
+connection error while creating the initial FAISS embeddings. If startup fails
+there, check provider connectivity and the local API key before testing chat.
