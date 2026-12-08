@@ -52,10 +52,35 @@ class RagServiceTests(unittest.TestCase):
         turn = service.ask("What about carry-forward?")
         self.assertEqual(searched, ["leave policy What about carry-forward?"])
         self.assertEqual(answered, ["What about carry-forward?"])
-        self.assertEqual(turn["answer"], "Employees may carry forward five days.")
+        self.assertEqual(turn["answer"], "Employees may carry forward five days. [1]")
+        self.assertEqual(turn["sources"][0]["citation_number"], 1)
         self.assertEqual(turn["sources"][0]["file_name"], "Leave.pdf")
         self.assertEqual(turn["sources"][0]["page_number"], 2)
+        self.assertEqual(turn["sources"][0]["chunk_id"], "1_1")
         self.assertEqual(service.history, [turn])
+
+    def test_multiple_claims_reuse_numbers_for_the_same_chunk(self):
+        service = self.make_service(lambda doc: [])
+        second_doc = SimpleNamespace(
+            page_content="Benefits are described here.",
+            metadata={"file_name": "Benefits.pdf", "page_number": 4, "chunkID": "2_1"},
+        )
+        original_retrieve = service.retrieve_context
+        service.retrieve_context = lambda *args: original_retrieve(*args) + [second_doc]
+        service.check_answer_claims = lambda draft, docs: ([
+            {"claim": "First fact.", "document": docs[0]},
+            {"claim": "Second fact.", "document": second_doc},
+            {"claim": "Third fact.", "document": docs[0]},
+        ], [])
+
+        turn = service.ask("Summarize the policies")
+
+        self.assertEqual(turn["answer"], "First fact. [1] Second fact. [2] Third fact. [1]")
+        self.assertEqual(
+            [(source["citation_number"], source["file_name"], source["page_number"])
+             for source in turn["sources"]],
+            [(1, "Leave.pdf", 2), (2, "Benefits.pdf", 4)],
+        )
 
     def test_unsupported_answer_abstains(self):
         service = self.make_service(lambda doc: [])

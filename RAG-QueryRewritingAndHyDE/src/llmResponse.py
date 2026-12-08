@@ -39,6 +39,7 @@ prompt = ChatPromptTemplate.from_messages([
                     - Do not introduce a specific technology, framework, product, or implementation when the user did not ask for it.
                     - If the context does not contain sufficient information for the requested scope, say that the information is not available in the provided context.
                     - Use history only to resolve references and maintain conversational continuity. Every factual claim must be supported by the current context.
+                    - Do not add citation numbers. The application adds citations after checking the answer.
                      Summary of earlier conversation:
                     {memory}"""),
                 ("human", """Recent chat history:

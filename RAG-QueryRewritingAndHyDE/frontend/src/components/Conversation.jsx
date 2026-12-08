@@ -9,7 +9,7 @@ function AnswerSources({ sources }) {
       <div className="answer-sources-heading"><Icon name="file" size={16} /> Sources <span>{sources.length}</span></div>
       <div className="source-chips">{sources.map((source, index) => (
         <span className="source-chip" key={source.chunk_id + '-' + index} title={source.chunk_id || sourceLabel(source)}>
-          <Icon name="file" size={14} />{sourceLabel(source)}
+          <Icon name="file" size={14} />{source.citation_number && `[${source.citation_number}] `}{sourceLabel(source)}
         </span>
       ))}</div>
     </div>

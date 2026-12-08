@@ -53,21 +53,25 @@ class RagService:
             # A partial answer can change the meaning, so show it only when
             # every sentence passes the citation check.
             claims_to_show = supported if supported and not unsupported else []
-            answer = " ".join(claim["claim"].strip() for claim in claims_to_show) or NOT_FOUND
-            self.replace_last_answer(SESSION_ID, answer)
             sources = []
-            seen = set()
+            source_numbers = {}
+            cited_sentences = []
             for claim in claims_to_show:
                 metadata = claim["document"].metadata
-                source = {
-                    "file_name": metadata.get("file_name", "Unknown document"),
-                    "page_number": metadata.get("page_number"),
-                    "chunk_id": metadata.get("chunkID"),
-                }
-                key = (source["file_name"], source["page_number"], source["chunk_id"])
-                if key not in seen:
-                    seen.add(key)
-                    sources.append(source)
+                key = (metadata.get("file_name"), metadata.get("page_number"), metadata.get("chunkID"))
+                if key not in source_numbers:
+                    number = len(sources) + 1
+                    source_numbers[key] = number
+                    sources.append({
+                        "citation_number": number,
+                        "file_name": metadata.get("file_name", "Unknown document"),
+                        "page_number": metadata.get("page_number"),
+                        "chunk_id": metadata.get("chunkID"),
+                    })
+                cited_sentences.append(f'{claim["claim"].strip()} [{source_numbers[key]}]')
+
+            answer = " ".join(cited_sentences) or NOT_FOUND
+            self.replace_last_answer(SESSION_ID, answer)
 
         turn = {"question": question, "answer": answer, "sources": sources}
         self.history.append(turn)
