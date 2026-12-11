@@ -41,8 +41,8 @@ original document.
 4. Install the React dependencies with `cd frontend` then `npm install`.
 
 The reranking and claim-checking models download from Hugging Face on first use.
-The optional `en_core_web_sm` spaCy model improves sentence splitting for claim
-checking; a built-in sentencizer is used if it is not installed.
+The answer model returns separate factual statements so the checker does not
+depend on spaCy sentence splitting.
 
 The documents and FAISS index remain on this computer. OpenAI receives document
 text for embeddings, plus retrieved context and conversation text for answers,
