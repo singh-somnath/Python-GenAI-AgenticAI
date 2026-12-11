@@ -18,9 +18,9 @@ base_llm = ChatOpenAI(model=settings.chat_model, api_key=api_key)
 class TurnAnalysis(BaseModel):
     """Classification and search query produced for one user message."""
 
-    intent: Literal["greeting", "document_question"]
+    intent: Literal["greeting", "capability_question", "document_question"]
     search_query: str = Field(default="", description="Standalone document search query")
-    reply: str = Field(default="", description="Short reply for a standalone courtesy")
+    reply: str = Field(default="", max_length=500, description="Short greeting or capability reply")
 
 
 def format_recent_history(history: list[dict[str, Any]]) -> str:
@@ -42,12 +42,21 @@ def analyze_turn(question: str, history: list[dict[str, Any]]) -> dict[str, str]
     analysis_prompt = ChatPromptTemplate.from_messages([
         ("system", """Classify the user's current message and prepare it for a document assistant.
 
-Return intent "greeting" only for a standalone greeting, thanks, goodbye, or simple courtesy.
-If the message contains a substantive question or request, classify it as "document_question".
+Classify a standalone greeting, thanks, goodbye, or simple courtesy as "greeting".
+Classify a general question about this assistant's features or how to use it as "capability_question".
+Classify requests to find, summarize, compare, or explain document content as "document_question",
+even when the user phrases them as a question about what the assistant can do. For example,
+"How can you help me?" is a capability question; "Summarize a document" is a document question.
 If intent is unclear, use "document_question".
 
 For "greeting", provide a brief, friendly reply that invites the user to ask about their documents.
 Do not answer factual or document questions in the reply.
+
+For "capability_question", provide a concise, friendly answer using only these known capabilities:
+answer questions from the indexed PDF and TXT documents; summarize information found in those
+documents; provide citations for supported answers; and use recent turns for follow-up questions.
+The app does not search the web or read files outside its indexed document folder. Do not claim
+other features. Do not answer questions about document content in this reply.
 
 For "document_question", rewrite the request as a standalone document search query.
 Use conversation history only to resolve references and preserve a new topic as written.

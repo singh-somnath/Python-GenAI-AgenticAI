@@ -178,6 +178,31 @@ class RagServiceTests(unittest.TestCase):
         self.assertEqual(turn["sources"], [])
         self.assertEqual(service.history, [turn])
 
+    def test_capability_question_skips_document_retrieval_and_answer_generation(self):
+        """Answer general app capability questions without entering document RAG."""
+        service = self.make_service(lambda doc: [])
+        capability_reply = (
+            "I can answer questions from the indexed documents, summarize them, "
+            "show citations, and help with follow-ups."
+        )
+        service.analyze_turn = lambda question, history: {
+            "intent": "capability_question",
+            "search_query": "",
+            "reply": capability_reply,
+        }
+        service.retrieve_context = lambda *args: self.fail(
+            "Capability questions should not retrieve documents"
+        )
+        service.generate_answer = lambda *args: self.fail(
+            "Capability questions should not generate a RAG answer"
+        )
+
+        turn = service.ask("How can you help me?")
+
+        self.assertEqual(turn["answer"], capability_reply)
+        self.assertEqual(turn["sources"], [])
+        self.assertEqual(service.history, [turn])
+
     def test_greeting_with_a_question_stays_on_document_path(self):
         """Check a greeting containing a question still uses document retrieval."""
         service = self.make_service(lambda doc: [])

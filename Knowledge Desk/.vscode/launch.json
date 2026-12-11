@@ -2,13 +2,13 @@
     "version": "0.2.0",
     "configurations": [
         {
-            "name": "Python: Current File",
+            "name": "Debug CLI",
             "type": "debugpy",
-            "python":"${workspaceFolder}/.venv/Scripts/python.exe",
             "request": "launch",
-            "program": "${file}",
+            "module": "api.cli",
+            "cwd": "${workspaceFolder}",
             "console": "integratedTerminal",
-            "cwd": "${workspaceFolder}"
+            "justMyCode": true
         }
     ]
 }

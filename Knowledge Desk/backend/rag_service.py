@@ -44,7 +44,7 @@ class RagService:
         """Answer a question using supplied browser history or terminal history."""
         recent_history = self.history if history is None else history
         turn_analysis = self.analyze_turn(question, recent_history)
-        if turn_analysis["intent"] == "greeting":
+        if turn_analysis["intent"] in {"greeting", "capability_question"}:
             answer = turn_analysis["reply"] or GREETING_FALLBACK
             turn = {"question": question, "answer": answer, "sources": []}
             if history is None:

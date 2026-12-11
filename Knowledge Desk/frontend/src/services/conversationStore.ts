@@ -13,7 +13,19 @@ function readConversations(): Conversation[] {
 }
 
 export async function listConversations(): Promise<Conversation[]> {
-  return readConversations().sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
+  const saved = readConversations()
+  const conversationsWithTurns = saved.filter(
+    (conversation) => Array.isArray(conversation?.turns) && conversation.turns.length > 0,
+  )
+
+  // Remove blank chats left by the earlier create-on-click behavior.
+  if (conversationsWithTurns.length !== saved.length) {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(conversationsWithTurns))
+  }
+
+  return conversationsWithTurns.sort(
+    (left, right) => right.updatedAt.localeCompare(left.updatedAt),
+  )
 }
 
 export async function createConversation(): Promise<Conversation> {

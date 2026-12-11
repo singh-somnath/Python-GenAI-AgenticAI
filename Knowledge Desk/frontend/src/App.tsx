@@ -11,6 +11,7 @@ import { sourceLabel } from './components/sourceLabel'
 import type { ChatRequest, Conversation as SavedConversation, ConversationTurn } from './types'
 import {
   createConversation,
+  deleteConversation,
   listConversations,
   saveConversation,
 } from './services/conversationStore'
@@ -101,38 +102,24 @@ export default function App() {
 
   async function startConversation(): Promise<void> {
     if (busy) return
-    try {
-      const conversation = await createConversation()
-      await saveConversation(conversation)
-      setConversations((previous) => [conversation, ...previous])
-      setActiveConversationId(conversation.id)
-      setQuestion('')
-      setMenuOpen(false)
-      inputRef.current?.focus()
-    } catch {
-      setError('Could not save a new conversation in this browser.')
-    }
+    setActiveConversationId('')
+    setQuestion('')
+    setError('')
+    setMenuOpen(false)
+    inputRef.current?.focus()
   }
 
   async function clearConversation(): Promise<void> {
     if (!activeConversation) return
-    const cleared = {
-      ...activeConversation,
-      title: 'New conversation',
-      updatedAt: new Date().toISOString(),
-      turns: [],
-    }
     setConfirmClear(false)
-    setConversations((previous) => [
-      cleared,
-      ...previous.filter((item) => item.id !== cleared.id),
-    ])
     try {
-      await saveConversation(cleared)
+      await deleteConversation(activeConversation.id)
+      setConversations((previous) => previous.filter((item) => item.id !== activeConversation.id))
+      setActiveConversationId('')
       setQuestion('')
       inputRef.current?.focus()
     } catch {
-      setError('The conversation was cleared on screen but could not be saved in the browser.')
+      setError('Could not clear this conversation from browser storage.')
     }
   }
 
@@ -154,10 +141,6 @@ export default function App() {
       let conversation: SavedConversation | undefined = activeConversation
       if (!conversation) {
         conversation = await createConversation()
-        await saveConversation(conversation)
-        const created = conversation
-        setConversations((previous) => [created, ...previous])
-        setActiveConversationId(conversation.id)
       }
 
       const request: ChatRequest = {
@@ -185,6 +168,7 @@ export default function App() {
         updated,
         ...previous.filter((item) => item.id !== updated.id),
       ])
+      setActiveConversationId(updated.id)
       setConnected(true)
       setQuestion('')
       inputRef.current?.focus()
