@@ -1,0 +1,8 @@
+dotenv
+faiss-cpu
+langchain-core
+langchain-openai
+langchain-community
+langgraph
+pandas
+pypdf

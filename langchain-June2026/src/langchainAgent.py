@@ -6,6 +6,7 @@ from langchain.agents import create_agent
 
 def get_weather(city:str)->str:
     """Get the weather for a city"""
+    print("hello")
     return f"The weather in {city} is sunny"
 
 
@@ -13,6 +14,7 @@ def get_weather(city:str)->str:
 def main():  
     load_dotenv()
     os.getenv("OPENAI_API_KEY")
+    print("start")
     
     ##########################################################################################################################
     #Streaming
@@ -33,4 +35,4 @@ def main():
     print(response["messages"][1].content)    
 
 if __name__ == "__main__":
-    main()
+    get_weather("Delhi")
