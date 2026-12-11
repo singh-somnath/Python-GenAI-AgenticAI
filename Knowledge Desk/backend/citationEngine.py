@@ -35,7 +35,7 @@ def check_answer_claims(draftAnswer:str,originalDocs : list[Document]):
         return [], []
 
     try:
-        doc = nlp(draftAnswer)
+        doc = nlp(str(draftAnswer))
 
         # Treat each sentence as one claim for this simple citation check.
         claims = [s.text for s in list(doc.sents) if s.text.strip()]   
