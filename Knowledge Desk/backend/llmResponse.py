@@ -1,4 +1,4 @@
-"""Rewrite questions and draft grounded answers from browser-supplied history."""
+"""Use the chat model to understand questions and answer from retrieved passages."""
 
 from typing import Any, Literal
 
@@ -9,10 +9,14 @@ from pydantic import BaseModel, Field
 from backend.settings import get_settings
 
 settings = get_settings()
+# One shared chat client is reused for both intent detection and answer writing.
+# Reuse avoids rebuilding the provider client for every conversation turn.
 api_key = settings.openai_api_key.get_secret_value() if settings.openai_api_key else None
 base_llm = ChatOpenAI(model=settings.chat_model, api_key=api_key)
 
 class AnswerWithCitations(BaseModel):
+    """Keep the model's answer in a predictable shape for the service to process."""
+
     answer: str = Field(
         description=(
             "Answer the user's question with inline source references such as [S1] and [S2]."
@@ -21,7 +25,7 @@ class AnswerWithCitations(BaseModel):
 
 
 class TurnAnalysis(BaseModel):
-    """Classification and search query produced for one user message."""
+    """The model's decision about how to handle the current message."""
 
     intent: Literal["greeting", "capability_question", "document_question"]
     search_query: str = Field(default="", description="Standalone document search query")
@@ -29,8 +33,9 @@ class TurnAnalysis(BaseModel):
 
 
 def format_recent_history(history: list[dict[str, Any]]) -> str:
-    """Format the latest user and assistant messages for model prompts."""
+    """Give the model a small recent slice so follow-ups make sense without old-chat noise."""
     messages = []
+    # The setting is a message count; round up to whole question/answer turns to keep pairs intact.
     recent_turns = history[-max(1, (settings.recent_messages + 1) // 2):]
     for turn in recent_turns:
         question = str(turn.get("question", "")).strip()
@@ -43,7 +48,8 @@ def format_recent_history(history: list[dict[str, Any]]) -> str:
 
 
 def analyze_turn(question: str, history: list[dict[str, Any]]) -> dict[str, str]:
-    """Classify a turn and rewrite document questions using supplied history."""
+    """Route greetings, app-help questions, and document questions to the right response path."""
+    # Rewriting follow-ups here gives search a standalone question while the answer uses the user's wording.
     analysis_prompt = ChatPromptTemplate.from_messages([
         ("system", """Classify the user's current message and prepare it for a document assistant.
 
@@ -87,6 +93,7 @@ Return the intent, standalone search query when applicable, and short courtesy r
     }
 
 def format_context(llm_context: list[dict[str, str]]) -> str:
+    """Label each passage so the model can point back to the right source."""
     return "\n\n".join(
         f"SOURCE_ID: {item['source_id']}\nCONTENT:\n{item['content']}"
         for item in llm_context
@@ -97,8 +104,9 @@ def generate_answer(
     context: list[dict[str, str]],
     history: list[dict[str, Any]],
 ) -> AnswerWithCitations:
-   
-    """Draft an answer from retrieved context and the selected chat's recent turns."""
+    """Write an answer using retrieved passages and history only to resolve references."""
+    # The system message limits factual claims to passages and asks for their source IDs.
+    # This guides the model, but the IDs alone do not prove that a claim is supported.
     prompt = ChatPromptTemplate.from_messages([
 
         ("system", """You are a document assistant for employees.
@@ -142,6 +150,7 @@ def generate_answer(
         Provide a helpful answer based on the context above."""),
     ])
 
+    # Structured output lets RagService read the answer consistently before numbering citations.
     structured_llm = base_llm.with_structured_output(
         AnswerWithCitations
     )

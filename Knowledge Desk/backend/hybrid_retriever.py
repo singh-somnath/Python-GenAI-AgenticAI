@@ -1,4 +1,4 @@
-"""Retrieve hybrid search results and rerank the strongest chunks."""
+"""Combine meaning-based and keyword search, then put the best passages first."""
 
 from collections import defaultdict
 
@@ -13,7 +13,8 @@ from backend.settings import get_settings
 
 settings = get_settings()
 
-# Load the cross encoder once and reuse it for each query.
+# This local cross-encoder compares each query with a candidate passage.
+# It helps sort passages by likely usefulness; it does not write or verify answers.
 model = cross_encoder.CrossEncoder(
     model_name_or_path=settings.reranker_model,
     device=settings.model_device,
@@ -24,10 +25,11 @@ def rerank_with_cross_encoder(
     query: str,
     documents: list[Document],
 ) -> list[Document]:
-    """Rerank fused candidates and return the configured number of full chunks."""
+    """Use the cross-encoder to sort candidates, keeping their full text for answering."""
     if not documents:
         return []
 
+    # Score every query/passage pair together for efficient model inference.
     pairs = [(query, document.page_content) for document in documents]
     scores = model.predict(pairs, batch_size=settings.inference_batch_size)
     ranked = sorted(
@@ -46,13 +48,14 @@ def fuse_and_rerank(
     query: str,
     result_lists: list[list[Document]],
 ) -> list[Document]:
-    """Fuse ranked results with RRF, then rerank the top candidates."""
+    """Blend the two search lists, then apply the more focused cross-encoder ranking."""
     scores = defaultdict(float)
     documents_by_id = {}
 
     for results in result_lists:
         for rank, document in enumerate(results, start=1):
             chunk_id = document.metadata["chunkID"]
+            # Reciprocal-rank fusion rewards a passage found high in either search list.
             scores[chunk_id] += 1 / (settings.rrf_k + rank)
             documents_by_id[chunk_id] = document
 
@@ -67,9 +70,11 @@ def retrieve_context(
     vector_retriever: VectorStoreRetriever,
     documents: list[Document],
 ) -> list[Document]:
-    """Retrieve BM25 and FAISS candidates, fuse them, and rerank the result."""
+    """Search by meaning and keywords, combine matches, and return the best passages."""
+    # Semantic search can find related wording; BM25 finds exact shared words.
     vector_results = vector_retriever.invoke(query)
 
+    # BM25 scores every passage; only nonzero keyword matches join the candidate list.
     bm25_scores = bm25_retriever.get_scores(tokenize_query(query))
     best_indices = [
         index
@@ -78,4 +83,5 @@ def retrieve_context(
     ][:settings.bm25_candidate_count]
     keyword_results = [documents[index] for index in best_indices]
 
+    # Combine both lists so either search method can contribute useful evidence.
     return fuse_and_rerank(query, [vector_results, keyword_results])

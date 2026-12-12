@@ -1,4 +1,4 @@
-"""Build the BM25 keyword index used by hybrid retrieval.
+"""Build the keyword search used alongside semantic search.
 
 The same simple tokenizer lowercases document text and user queries, then
 trims punctuation around each word. build_bm25_index stores tokens in the
@@ -11,7 +11,7 @@ from rank_bm25 import BM25Okapi
 from langchain_core.documents import Document
 
 def tokenize(text: str) -> list[str]:
-    """Lowercase words and trim edge punctuation without breaking C++ or C#."""
+    """Turn text into comparable words while keeping terms such as C++ and C# intact."""
     tokens = []
     for word in text.lower().split():
         token = word.strip(".,!?;:()[]{}\"'")
@@ -21,17 +21,17 @@ def tokenize(text: str) -> list[str]:
 
 
 def tokenize_documents(documents:list[Document]):
-    """Turn each document chunk into a list of BM25 tokens."""
+    """Prepare the same word format for every passage before indexing it."""
     return [tokenize(doc.page_content) for doc in documents]
     
 
 def build_bm25_index(documents:list[Document]):
-    """Build a BM25 index in the same order as the input documents."""
+    """Build a keyword index whose result positions match the original passages."""
     corpus = tokenize_documents(documents)
     return BM25Okapi(corpus)
 
 def tokenize_query(query:str):
-    """Tokenize a query exactly as document chunks were tokenized."""
+    """Use the document tokenizer so query words can match indexed words."""
     return tokenize(query)
 
 

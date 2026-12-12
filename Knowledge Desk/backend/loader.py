@@ -1,12 +1,12 @@
-"""Load TXT and PDF files into document chunks for retrieval.
+"""Turn local TXT and PDF files into clean, searchable pieces of text.
 
 load_document_chunks scans a data directory and chooses a parser by file
 extension. Text is normalized before RecursiveCharacterTextSplitter creates
 overlapping chunks. Source names, page numbers where available, and chunk IDs
 are attached so later stages can retrieve and cite chunks.
 
-Unsupported or unreadable files are skipped. The result is a list of
-LangChain Documents ready for the BM25 and FAISS retrievers.
+Unsupported or unreadable files are skipped so one bad file does not block
+the rest. The result can be used by both BM25 keyword search and FAISS search.
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ _HYPHEN_LINE_BREAK = re.compile(r"(?<=\w)-\n(?=\w)")
 
 @dataclass(frozen=True)
 class ChunkingConfig:
-    """Chunk size, overlap, and minimum length used during ingestion."""
+    """Controls chunk size and overlap so search has useful, readable passages."""
 
     chunk_size: int = settings.chunk_size
     chunk_overlap: int = settings.chunk_overlap
@@ -57,8 +57,10 @@ class ChunkingConfig:
 
 
 def normalize_text(text: str) -> str:
-    """Standardize Unicode and whitespace before splitting text into chunks."""
+    """Clean extracted text so small PDF formatting quirks do not harm search."""
+    # Standardize equivalent characters and line endings from different file formats.
     text = unicodedata.normalize("NFKC", text)
+    # Remove hidden control marks, join words split by PDF line wrapping, and keep paragraphs.
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     text = text.replace("\u00ad", "").replace("\u200b", "")
     text = _HYPHEN_LINE_BREAK.sub("", text)
@@ -74,12 +76,12 @@ def normalize_text(text: str) -> str:
 
 
 def load_text_file(path: Path) -> list[Document]:
-    """Load a TXT file, detecting its encoding if UTF-8 fails."""
+    """Read a text file and try to detect its encoding if it is not UTF-8."""
     return TextLoader(str(path), encoding="utf-8", autodetect_encoding=True).load()
 
 
 def load_pdf_file(path: Path) -> list[Document]:
-    """Load one Document per PDF page."""
+    """Read a PDF page by page so citations can include the page number."""
     return PyPDFLoader(str(path), mode="page").load()
 
 
@@ -99,8 +101,8 @@ def split_chunks(
     documents: list[Document],
     config: ChunkingConfig,
 ) -> list[Document]:
-    """Split documents with overlap so related text stays together."""
-    # Try larger boundaries first; fall back to individual characters if needed.
+    """Break long pages into overlapping passages that fit the model's context."""
+    # Prefer paragraph and sentence boundaries; split smaller only when a passage is too long.
     separators = ["\n\n", "\n", ". ", " ", ""]
     if config.use_token_chunking:
         splitter = RecursiveCharacterTextSplitter.from_tiktoken_encoder(
@@ -127,7 +129,8 @@ def split_chunks(
 
 
 def get_file_metadata(path: Path) -> dict:
-    """Collect source labels and a streaming file hash for index invalidation."""
+    """Keep the source label and a file fingerprint used to notice document changes."""
+    # Read in small blocks so hashing a large file does not load a second full copy into memory.
     file_digest = hashlib.sha256()
     with path.open("rb") as source_file:
         for block in iter(lambda: source_file.read(1024 * 1024), b""):
@@ -141,7 +144,7 @@ def get_file_metadata(path: Path) -> dict:
 
 
 def enrich_chunks(chunks: list[Document], config: ChunkingConfig) -> list[Document]:
-    """Add chunk IDs and drop small split-off fragments."""
+    """Give passages stable labels and remove tiny fragments that are hard to search."""
     # Count chunks per document before discarding short split-off fragments.
     per_doc_total = Counter(chunk.metadata["docID"] for chunk in chunks)
     per_doc_seen: Counter[int] = Counter()
@@ -150,7 +153,7 @@ def enrich_chunks(chunks: list[Document], config: ChunkingConfig) -> list[Docume
     for chunk in chunks:
         content = chunk.page_content.strip()
         doc_id = chunk.metadata["docID"]
-        # a document that never split yields one chunk - keep it even if short
+        # Keep a short page when it is the page's only chunk; it may contain a complete fact.
         if len(content) < config.min_chunk_chars and per_doc_total[doc_id] > 1:
             continue
 
@@ -171,13 +174,13 @@ def load_document_chunks(
     data_dir: str | Path | None = None,
     config: ChunkingConfig | None = None,
 ) -> list[Document]:
-    """Load TXT and PDF files, clean them, and return searchable chunks."""
+    """Load each supported local file and return clean passages with citation metadata."""
     config = config or ChunkingConfig()
     root = Path(data_dir) if data_dir is not None else settings.data_dir
     if not root.is_dir():
         raise FileNotFoundError(f"data directory not found: {root}")
 
-    # Sort files so document IDs remain predictable across runs.
+    # A consistent order makes document and chunk labels stable between restarts.
     files = sorted(
         p for p in root.iterdir() if p.is_file() and not p.name.startswith(".")
     )
@@ -190,6 +193,7 @@ def load_document_chunks(
             logger.warning("Skipping unsupported file: %s", path)
             continue
 
+        # Parse and clean each file independently so a damaged file does not stop ingestion.
         try:
             documents = []
             for doc in parser(path):
@@ -204,7 +208,7 @@ def load_document_chunks(
             logger.warning("No usable content in %s", path)
             continue
 
-        # Attach source details before splitting so every chunk inherits them.
+        # Copy the filename and page onto the text before splitting; every child chunk inherits it.
         info = get_file_metadata(path)
         for doc in documents:
             doc_id += 1
@@ -215,7 +219,7 @@ def load_document_chunks(
 
         chunks.extend(split_chunks(documents, config))
 
-    # Add chunk IDs used later by retrieval and citations.
+    # Label the final passages so retrieval and citation display refer to the same chunk.
     enriched = enrich_chunks(chunks, config)
     logger.info(
         "Ingested %d chunks from %d documents in %s", len(enriched), doc_id, root
