@@ -58,10 +58,8 @@ class RagService:
             answer = NOT_FOUND
             sources = []
         else:
-            draft_claims = self.generate_answer(question, context, recent_history)
-            supported, unsupported = self.check_answer_claims(
-                draft_claims, context_docs
-            )
+            draft = self.generate_answer(question, context, recent_history)
+            supported, unsupported = self.check_answer_claims(draft, context_docs)
             answer, sources = self._add_citations(supported, unsupported)
 
         turn = {"question": question, "answer": answer, "sources": sources}

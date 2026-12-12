@@ -1,115 +1,88 @@
-"""Check generated answer statements against retrieved document chunks."""
+"""Check answer sentences against retrieved chunks for citation support.
 
-import re
+check_answer_claims treats each sentence of the draft answer as one claim.
+The NLI cross encoder compares every claim with each retrieved Document and
+selects the chunk with the highest entailment score. A score threshold marks
+the claim as supported or unsupported.
 
-import numpy as np
-from langchain_core.documents import Document
-from scipy.special import softmax
+The function returns separate supported and unsupported claim lists. main.py
+prints those results alongside the generated answer.
+"""
+
 from sentence_transformers import cross_encoder
-
+from langchain_core.documents import Document
+import spacy
+import numpy as np
+from scipy.special import softmax
+import re
 from backend.settings import get_settings
 
 settings = get_settings()
-# Load the NLI model once and reuse it for all answer checks.
+# Reuse the NLI and sentence-splitting models across answers.
 modelNLI = cross_encoder.CrossEncoder(
-    model_name_or_path=settings.nli_model,
-    device=settings.model_device,
-)
-
-
-def _nli_label_indices() -> tuple[int, int]:
-    """Find entailment and contradiction columns from the model's own labels."""
-    model_config = getattr(getattr(modelNLI, "model", None), "config", None)
-    id_to_label = getattr(model_config, "id2label", None)
-    if not isinstance(id_to_label, dict):
-        raise RuntimeError("The configured NLI model does not expose its label names.")
-
-    labels = {
-        int(index): re.sub(r"[^a-z]", "", str(label).lower())
-        for index, label in id_to_label.items()
-    }
-    entailment_indices = [index for index, label in labels.items() if "entail" in label]
-    contradiction_indices = [
-        index for index, label in labels.items() if "contradict" in label
-    ]
-    if len(entailment_indices) != 1 or len(contradiction_indices) != 1:
-        raise RuntimeError(
-            f"Could not identify entailment and contradiction labels in NLI model: {labels}"
+            model_name_or_path=settings.nli_model,
+            device=settings.model_device
         )
-    return entailment_indices[0], contradiction_indices[0]
+try:
+    nlp = spacy.load("en_core_web_sm")
+except OSError:
+    nlp = spacy.blank("en")
+    nlp.add_pipe("sentencizer")
 
-
-ENTAILMENT_INDEX, CONTRADICTION_INDEX = _nli_label_indices()
-
-
-def check_answer_claims(
-    draft_claims: list[str], original_docs: list[Document]
-) -> tuple[list[dict], list[dict]]:
-    """Return supported statements with evidence and statements that lack support."""
-    if not isinstance(draft_claims, list):
-        raise TypeError("Answer draft must be a list of factual statements.")
-
-    claims = []
-    for claim in draft_claims:
-        if not isinstance(claim, str) or not claim.strip():
-            raise ValueError("Every answer statement must be a non-empty string.")
-        claims.append(claim.strip())
-
-    usable_docs = [doc for doc in original_docs if doc.page_content.strip()]
-    if not claims or not usable_docs:
+def check_answer_claims(draftAnswer:str,originalDocs : list[Document]):
+    """Return supported and unsupported answer sentences with model scores."""
+    if not originalDocs:
         return [], []
 
-    supported = []
-    unsupported = []
+    try:
+        doc = nlp(str(draftAnswer))
 
-    for claim_id, claim in enumerate(claims, start=1):
-        pairs = [
-            (re.sub(r"\s+", " ", doc.page_content).strip(), claim)
-            for doc in usable_docs
-        ]
-        scores = np.asarray(
-            modelNLI.predict(
-                pairs,
-                batch_size=settings.inference_batch_size,
-                convert_to_numpy=True,
-            )
-        )
-        if scores.ndim != 2 or scores.shape[0] != len(usable_docs):
-            raise ValueError("The NLI model returned an unexpected score shape.")
+        # Treat each sentence as one claim for this simple citation check.
+        claims = [s.text for s in list(doc.sents) if s.text.strip()]   
+        citations=[]
+        unsupported = []
 
-        probabilities = softmax(scores, axis=1)
-        entailment_scores = probabilities[:, ENTAILMENT_INDEX]
-        best_index = int(np.argmax(entailment_scores))
-        best_entailment_score = float(entailment_scores[best_index])
-        best_contradiction_score = float(
-            probabilities[best_index, CONTRADICTION_INDEX]
-        )
 
-        if (
-            best_entailment_score >= settings.citation_entailment_threshold
-            and best_entailment_score > best_contradiction_score
-        ):
-            best_doc = usable_docs[best_index]
-            supported.append(
-                {
-                    "claimID": claim_id,
+        for claimID,claim in enumerate(claims,start=1):
+            
+            # NLI compares a document chunk (premise) with a claim (hypothesis).
+            pairs =[(re.sub(r"\s+"," ",doc.page_content),claim) for doc in originalDocs]
+           
+            scores = modelNLI.predict(pairs,batch_size=settings.inference_batch_size, convert_to_numpy=True)
+            
+            probabilities = softmax(scores, axis=1)
+
+            # This model's class order uses column 1 for entailment.
+            entailment_scores = probabilities[:, 1]
+
+            # Assign the claim to the chunk with the strongest entailment score.
+            bestEntailmentIndex = np.argmax(entailment_scores)
+
+            bestEntailmentScore = probabilities[bestEntailmentIndex][1]
+            bestContradictionScore = probabilities[bestEntailmentIndex][0]
+
+            # The threshold is a heuristic for deciding whether to cite a chunk.
+            if bestEntailmentScore >= settings.citation_entailment_threshold and bestEntailmentScore > bestContradictionScore:
+                bestDoc = originalDocs[bestEntailmentIndex]
+
+                citations.append({
+                    "claimID": claimID,
                     "claim": claim,
-                    "status": "supported",
-                    "chunkID": best_doc.metadata.get("chunkID"),
-                    "entailmentScore": best_entailment_score,
-                    "contradictionScore": best_contradiction_score,
-                    "document": best_doc,
-                }
-            )
-        else:
-            unsupported.append(
-                {
-                    "claimID": claim_id,
+                    "status":"supported",
+                    "chunkID": bestDoc.metadata["chunkID"],
+                    "entailmentScore": float(bestEntailmentScore),
+                    "contradictionScore" : float(bestContradictionScore),
+                    "document": bestDoc
+                })
+            else:
+                unsupported.append({
+                    "claimID": claimID,
                     "claim": claim,
-                    "status": "unsupported",
-                    "entailmentScore": best_entailment_score,
-                    "contradictionScore": best_contradiction_score,
-                }
-            )
+                    "status":"unsupported",
+                    "entailmentScore": float(bestEntailmentScore),
+                    "contradictionScore" : float(bestContradictionScore)
+                })
 
-    return supported, unsupported
+        return citations,unsupported
+    except Exception as e:
+        raise e

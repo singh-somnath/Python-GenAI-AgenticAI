@@ -2,7 +2,9 @@
 
 from typing import Any, Literal
 
+from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.runnables import RunnablePassthrough
 from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, Field
 
@@ -19,18 +21,6 @@ class TurnAnalysis(BaseModel):
     intent: Literal["greeting", "capability_question", "document_question"]
     search_query: str = Field(default="", description="Standalone document search query")
     reply: str = Field(default="", max_length=500, description="Short greeting or capability reply")
-
-
-class AnswerDraft(BaseModel):
-    """Answer split into self-contained factual statements for evidence checks."""
-
-    claims: list[str] = Field(
-        description=(
-            "Short, self-contained answer statements. Each item must contain one "
-            "factual claim and must be supported by the provided document context. "
-            "Return an empty list when the context cannot answer the question."
-        )
-    )
 
 
 def format_recent_history(history: list[dict[str, Any]]) -> str:
@@ -96,8 +86,8 @@ def generate_answer(
     user_query: str,
     context: list[str],
     history: list[dict[str, Any]],
-) -> list[str]:
-    """Draft factual answer statements from retrieved context and recent history."""
+) -> str:
+    """Draft an answer from retrieved context and the selected chat's recent turns."""
     prompt = ChatPromptTemplate.from_messages([
         ("system", """You are a document assistant for employees.
 
@@ -106,16 +96,18 @@ Answer the user's question using only the document context provided below.
 Writing style:
 - Use clear, everyday language that employees can understand.
 - Avoid technical terms, jargon, abbreviations, and formal or policy-like wording when a common word will do.
-- Keep official names of benefits, policies, forms, and departments exactly as written in the context. Briefly explain an unfamiliar term in plain language only when the context supports that explanation.
-- Answer directly and keep the response as concise as the question allows.
-- Return one self-contained factual statement per item. Split lists into separate items, and do not include headings, numbering, citations, or non-factual filler.
+- Keep official names of benefits, policies, forms, and departments exactly as written in the context. 
+  Briefly explain an unfamiliar term in plain language only when the context supports that explanation.
+- Answer directly and keep the response as concise as the question allows. Use bullets for multiple items or steps.
 - Do not add greetings, filler, repeated conclusions, or information the user did not ask for.
 
 Evidence and scope:
 - Keep the answer within the exact scope of the question.
-- Every factual statement must be supported by the provided document context. Conversation history may help resolve references, but it is not evidence.
+- Every factual statement must be supported by the provided document context. Conversation history may help resolve references, 
+  but it is not evidence.
 - Do not guess, infer missing details, or claim that information does not exist unless the provided context supports that statement.
-- If the context does not support an answer, return an empty claims list. If only part of the question is answerable, return only the supported statements.
+- If the context does not contain enough information to answer, say briefly that the information is unavailable in the provided 
+  documents. If part of the question is answerable, answer that part and clearly state what is missing.
 - Do not add citation numbers. The application adds citations after checking the answer."""),
         ("human", """Recent conversation (reference only; not evidence):
 {history}
@@ -127,11 +119,14 @@ Question: {query}
 
 Provide a helpful answer based on the context above."""),
     ])
-    result = (prompt | base_llm.with_structured_output(AnswerDraft)).invoke(
+    rag_chain = (
         {
-            "history": format_recent_history(history),
-            "context": "\n".join(context),
-            "query": user_query,
+            "history": lambda _: format_recent_history(history),
+            "context": lambda _: "\n".join(context),
+            "query": RunnablePassthrough(),
         }
+        | prompt
+        | base_llm
+        | StrOutputParser()
     )
-    return [claim.strip() for claim in result.claims if claim.strip()]
+    return rag_chain.invoke(user_query)
