@@ -73,6 +73,34 @@ class RagService:
             search_query, self.bm25, self.vector, self.documents
         )
 
+    
+    def _prepare_context(retrieved_chunks):
+
+        llm_context = []
+        source_map = {}
+
+        for index, chunk in enumerate(
+            retrieved_chunks, start=1
+        ):
+            source_id = f"S{index}"
+
+            llm_context.append({
+                "source_id": source_id,
+                "content": chunk.page_content
+            })
+
+            source_map[source_id] = {
+                "chunk_id": chunk.metadata.get("chunk_id"),
+                "document_id": chunk.metadata.get("document_id"),
+                "file_name": chunk.metadata.get("file_name"),
+                "file_url": chunk.metadata.get("file_url"),
+                "page_number": chunk.metadata.get("page_number"),
+                "section": chunk.metadata.get("section"),
+                "content": chunk.page_content
+            }
+
+        return llm_context, source_map
+
     def _add_citations(self, supported, unsupported):
         """Return a fully supported answer with numbered, deduplicated sources."""
         # Dropping unsupported sentences could change the meaning of a partial answer.
