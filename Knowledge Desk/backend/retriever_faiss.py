@@ -5,7 +5,7 @@ project's store directory. A fingerprint of the model, chunk text, and source
 details is saved beside the index. get_faiss_retriever rebuilds the index
 when that fingerprint changes; otherwise it loads the local saved index.
 
-The returned retriever searches the top ten vector matches for each query.
+The returned retriever searches the configured number of vector matches for each query.
 """
 
 from langchain_community.vectorstores import FAISS
@@ -39,7 +39,7 @@ def hash_chunks(chunks):
     return digest.hexdigest()
 
 def get_faiss_retriever(chunks):
-    """Rebuild a changed index or load the saved one, then search its top ten."""
+    """Rebuild a changed index or load it, then return its configured retriever."""
     if not chunks:
         raise ValueError("chunks required for FAISS")
 

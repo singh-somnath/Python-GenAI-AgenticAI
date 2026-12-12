@@ -16,9 +16,8 @@ data/ files
   -> FAISS vector retriever
   -> Reciprocal Rank Fusion
   -> cross-encoder reranking
-  -> sentence compression
   -> LLM answer
-  -> NLI citation checking
+  -> model source IDs mapped to retrieved chunk metadata
 ```
 
 Read in layers:
@@ -328,9 +327,8 @@ data/ files
   -> multi-level retriever
   -> reciprocal rank fusion
   -> cross-encoder reranking
-  -> sentence distillation
   -> LLM answer
-  -> NLI citation check
+  -> source-ID citation mapping
 ```
 
 Main files:
@@ -352,13 +350,13 @@ backend/retriever_faiss.py:
   Semantic vector retrieval with FAISS.
 
 backend/hybrid_retriever.py:
-  Hybrid retrieval, fusion, reranking, compression.
+  Hybrid retrieval, fusion, and reranking.
 
 backend/llmResponse.py:
-  Sends context to LLM and generates answer.
+  Sends context to the LLM and requests inline source IDs with the answer.
 
-backend/citationEngine.py:
-  Checks answer claims against retrieved chunks using NLI.
+backend/rag_service.py:
+  Maps model source IDs to numbered citations and retrieved chunk metadata.
 ```
 
 Fresher note:
@@ -368,7 +366,7 @@ Minimum useful RAG:
   documents -> chunks -> retriever -> LLM answer -> source reference
 
 Your project adds:
-  hybrid retrieval -> fusion -> reranking -> compression -> citation validation
+  hybrid retrieval -> fusion -> reranking -> source-ID citation mapping
 ```
 
 ---
@@ -992,6 +990,11 @@ If retrieval gives weak context, even a strong LLM can produce a weak answer.
 ---
 
 ## 15. Citation Checking With NLI
+
+This is an optional technique, not part of the current Knowledge Desk answer
+path. The app currently asks the answer model to cite retrieved source IDs and
+maps those IDs to numbered sources; it does not independently verify claim
+support with an NLI model.
 
 Fresher understanding:
 

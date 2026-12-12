@@ -22,13 +22,13 @@ model = cross_encoder.CrossEncoder(
 
 def rerank_with_cross_encoder(
     query: str,
-    documents: list[tuple[Document, float]],
+    documents: list[Document],
 ) -> list[Document]:
-    """Rerank fused candidates and return the five best full chunks."""
+    """Rerank fused candidates and return the configured number of full chunks."""
     if not documents:
         return []
 
-    pairs = [(query, document.page_content) for document, _ in documents]
+    pairs = [(query, document.page_content) for document in documents]
     scores = model.predict(pairs, batch_size=settings.inference_batch_size)
     ranked = sorted(
         zip(documents, scores),
@@ -36,16 +36,10 @@ def rerank_with_cross_encoder(
         reverse=True,
     )
 
-    results = []
-    for (document, _), score in ranked[:settings.final_context_chunks]:
-        # Copy metadata so adding the score does not change the shared source chunk.
-        results.append(
-            Document(
-                page_content=document.page_content,
-                metadata={**document.metadata, "rerank_score": float(score)},
-            )
-        )
-    return results
+    return [
+        document
+        for document, _score in ranked[:settings.final_context_chunks]
+    ]
 
 
 def fuse_and_rerank(
@@ -63,7 +57,7 @@ def fuse_and_rerank(
             documents_by_id[chunk_id] = document
 
     fused = sorted(scores, key=scores.get, reverse=True)[:settings.candidates_to_rerank]
-    candidates = [(documents_by_id[chunk_id], scores[chunk_id]) for chunk_id in fused]
+    candidates = [documents_by_id[chunk_id] for chunk_id in fused]
     return rerank_with_cross_encoder(query, candidates)
 
 

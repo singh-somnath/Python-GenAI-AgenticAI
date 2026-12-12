@@ -9,22 +9,21 @@ from backend import hybrid_retriever
 
 
 class RerankingTests(unittest.TestCase):
-    """Exercise reranking order, metadata safety, and candidate limits."""
+    """Exercise reranking order and candidate limits."""
 
-    def test_reranking_keeps_full_chunks_and_does_not_mutate_sources(self):
-        """Check reranking preserves full text and leaves source metadata unchanged."""
+    def test_reranking_returns_ranked_full_chunks_without_extra_metadata(self):
+        """Check reranking returns the original full chunks in score order."""
         first = Document(page_content="First passage", metadata={"chunkID": "1"})
         second = Document(page_content="Second passage", metadata={"chunkID": "2"})
-        candidates = [(first, 0.02), (second, 0.01)]
+        candidates = [first, second]
 
         with patch.object(hybrid_retriever.model, "predict", return_value=[0.2, 0.8]):
             selected = hybrid_retriever.rerank_with_cross_encoder("question", candidates)
 
         self.assertEqual([doc.metadata["chunkID"] for doc in selected], ["2", "1"])
-        self.assertEqual([doc.metadata["rerank_score"] for doc in selected], [0.8, 0.2])
         self.assertEqual([doc.page_content for doc in selected], ["Second passage", "First passage"])
-        self.assertNotIn("rerank_score", first.metadata)
-        self.assertNotIn("rerank_score", second.metadata)
+        self.assertIs(selected[0], second)
+        self.assertIs(selected[1], first)
 
     def test_rrf_limits_candidates_before_the_cross_encoder(self):
         """Check reciprocal-rank fusion limits candidates passed to reranking."""
@@ -42,7 +41,7 @@ class RerankingTests(unittest.TestCase):
             ):
                 hybrid_retriever.fuse_and_rerank("question", result_lists)
 
-        self.assertEqual([document.metadata["chunkID"] for document, _ in captured], ["1", "3"])
+        self.assertEqual([document.metadata["chunkID"] for document in captured], ["1", "3"])
 
 
 if __name__ == "__main__":

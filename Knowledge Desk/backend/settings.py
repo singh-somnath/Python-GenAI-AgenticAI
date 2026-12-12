@@ -38,8 +38,6 @@ class Settings(BaseSettings):
     rrf_k: int = Field(default=60, gt=0)
     candidates_to_rerank: int = Field(default=10, gt=0)
     final_context_chunks: int = Field(default=5, gt=0)
-    citation_entailment_threshold: float = Field(default=0.75, ge=0, le=1)
-
     recent_messages: int = Field(default=4, gt=0)
     max_history_turns: int = Field(default=8, gt=0, le=50)
 

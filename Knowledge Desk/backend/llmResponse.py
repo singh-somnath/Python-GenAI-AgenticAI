@@ -2,9 +2,7 @@
 
 from typing import Any, Literal
 
-from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
-from langchain_core.runnables import RunnablePassthrough
 from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, Field
 
@@ -17,15 +15,7 @@ base_llm = ChatOpenAI(model=settings.chat_model, api_key=api_key)
 class AnswerWithCitations(BaseModel):
     answer: str = Field(
         description=(
-            "Answer the user's question with inline "
-            "source references such as [S1] and [S2]."
-        )
-    )
-
-    citations: list[str] = Field(
-        default_factory=list,
-        description=(
-            "Unique source IDs used in the answer."
+            "Answer the user's question with inline source references such as [S1] and [S2]."
         )
     )
 
@@ -96,21 +86,17 @@ Return the intent, standalone search query when applicable, and short courtesy r
         "reply": result.reply.strip(),
     }
 
-def format_context(llm_context):
-    formatted_context = []
-    
-    for item in llm_context:
-        formatted_context.append(
-            f"""
-            SOURCE_ID: {item['source_id']}
-            CONTENT:
-            {item['content']}
-            """
-        )
+def format_context(llm_context: list[dict[str, str]]) -> str:
+    return "\n\n".join(
+        f"SOURCE_ID: {item['source_id']}\nCONTENT:\n{item['content']}"
+        for item in llm_context
+    )
 
-    return "\n\n".join(formatted_context)
-
-def generate_answer(user_query: str,context: list[str],history: list[dict[str, Any]]) -> AnswerWithCitations:
+def generate_answer(
+    user_query: str,
+    context: list[dict[str, str]],
+    history: list[dict[str, Any]],
+) -> AnswerWithCitations:
    
     """Draft an answer from retrieved context and the selected chat's recent turns."""
     prompt = ChatPromptTemplate.from_messages([
@@ -132,22 +118,17 @@ def generate_answer(user_query: str,context: list[str],history: list[dict[str, A
         - Do not guess, infer missing details, or claim that information does not exist unless the provided context supports that statement.
         - If the context does not contain enough information to answer, say briefly that the information is unavailable in the provided 
         documents. If part of the question is answerable, answer that part and clearly state what is missing.
-        - Do not add citation numbers. The application adds citations after checking the answer.
         Citation instructions:
-        - Every factual claim based on documents
-        must include its supporting source ID.
+        - Every factual claim based on documents must include its supporting source ID.
         - Use the exact SOURCE_ID from the context.
-        - Add inline citations using [S1], [S2].
+        - Add inline source IDs using the exact format [S1], [S2]. The application converts these
+          source IDs into numbered citations for display.
         - Do not invent source IDs.
         - Only cite sources that support the claim.
         - Multiple sources can support one claim.
-        - Return unique source IDs in the citations field.
-        - Every ID in citations must appear inline
-        in the answer.
-        - Do not generate document names, page numbers
-        or URLs.
+        - Do not generate document names, page numbers, or URLs.
 
-        Return the answer and citations as structured output.
+        Return the answer with inline source IDs as structured output.
 
         """),
         ("human", """Recent conversation (reference only; not evidence):

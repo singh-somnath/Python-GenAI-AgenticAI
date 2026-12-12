@@ -1,9 +1,9 @@
 # Knowledge Desk
 
 This project answers questions from PDF and TXT files in the local `data/` folder.
-It uses BM25 and FAISS search, reranks the results, checks answer claims, and
-shows numbered source citations. The React chat and the terminal program use the
-same Python RAG service.
+It uses BM25 and FAISS search, reranks the results, and shows numbered citations
+to retrieved sources. The React chat and terminal program use the same Python
+RAG service.
 
 ## How answers are built
 
@@ -15,16 +15,16 @@ same Python RAG service.
 3. Follow-up questions use recent turns from the selected browser-saved
    conversation to form a standalone search question. The answer still responds
    to the user's original wording.
-4. The model drafts an answer from the retrieved context. A local claim checker
-   matches each sentence to a supporting chunk. The app adds a number such as
-   `[1]` after each accepted sentence and shows the matching file and page below.
-5. If no context is found or any sentence fails the support check, the app says
-   the information was not found and shows no sources. Provider failures appear
-   as errors rather than as a not-found answer.
+4. The model drafts an answer from the retrieved context and adds source IDs such
+   as `[S1]`. The service maps those IDs to numbered citations such as `[1]` and
+   returns the matching file, page, and chunk metadata for display.
+5. If retrieval returns no context, the app says the information was not found.
+   Provider failures appear as errors rather than as not-found answers.
 
-The support check uses a model and a heuristic threshold. A citation helps you
-trace an answer to a chunk, but you should verify important answers in the
-original document.
+The answer prompt asks the model to use only retrieved context, but citations
+are not independently checked for whether each source supports its claim. Use
+citations to trace answers to retrieved chunks and verify important answers in
+the original document.
 
 ## Setup
 
@@ -40,9 +40,7 @@ original document.
    ignored by Git. Check any already tracked files before sharing this repo.
 4. Install the React dependencies with `cd frontend` then `npm install`.
 
-The reranking and claim-checking models download from Hugging Face on first use.
-The optional `en_core_web_sm` spaCy model improves sentence splitting for claim
-checking; a built-in sentencizer is used if it is not installed.
+The reranking model downloads from Hugging Face on first use.
 
 The documents and FAISS index remain on this computer. OpenAI receives document
 text for embeddings, plus retrieved context and conversation text for answers,
@@ -89,7 +87,5 @@ cd frontend
 npm run build
 ```
 
-These checks passed after the citation update. A live end-to-end answer still
-needs verification: the last API startup attempt encountered an OpenAI
-connection error while creating the initial FAISS embeddings. If startup fails
-there, check provider connectivity and the local API key before testing chat.
+Run these checks after making changes. A live end-to-end answer also needs
+verification with approved local documents and provider connectivity.
