@@ -14,6 +14,21 @@ settings = get_settings()
 api_key = settings.openai_api_key.get_secret_value() if settings.openai_api_key else None
 base_llm = ChatOpenAI(model=settings.chat_model, api_key=api_key)
 
+class AnswerWithCitations(BaseModel):
+    answer: str = Field(
+        description=(
+            "Answer the user's question with inline "
+            "source references such as [S1] and [S2]."
+        )
+    )
+
+    citations: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Unique source IDs used in the answer."
+        )
+    )
+
 
 class TurnAnalysis(BaseModel):
     """Classification and search query produced for one user message."""
@@ -81,52 +96,80 @@ Return the intent, standalone search query when applicable, and short courtesy r
         "reply": result.reply.strip(),
     }
 
+def format_context(llm_context):
+    formatted_context = []
+    
+    for item in llm_context:
+        formatted_context.append(
+            f"""
+            SOURCE_ID: {item['source_id']}
+            CONTENT:
+            {item['content']}
+            """
+        )
 
-def generate_answer(
-    user_query: str,
-    context: list[str],
-    history: list[dict[str, Any]],
-) -> str:
+    return "\n\n".join(formatted_context)
+
+def generate_answer(user_query: str,context: list[str],history: list[dict[str, Any]]) -> AnswerWithCitations:
+   
     """Draft an answer from retrieved context and the selected chat's recent turns."""
     prompt = ChatPromptTemplate.from_messages([
+
         ("system", """You are a document assistant for employees.
+        Answer the user's question using only the document context provided below.
+        Writing style:
+        - Use clear, everyday language that employees can understand.
+        - Avoid technical terms, jargon, abbreviations, and formal or policy-like wording when a common word will do.
+        - Keep official names of benefits, policies, forms, and departments exactly as written in the context. 
+        Briefly explain an unfamiliar term in plain language only when the context supports that explanation.
+        - Answer directly and keep the response as concise as the question allows. Use bullets for multiple items or steps.
+        - Do not add greetings, filler, repeated conclusions, or information the user did not ask for.
 
-Answer the user's question using only the document context provided below.
+        Evidence and scope:
+        - Keep the answer within the exact scope of the question.
+        - Every factual statement must be supported by the provided document context. Conversation history may help resolve references, 
+        but it is not evidence.
+        - Do not guess, infer missing details, or claim that information does not exist unless the provided context supports that statement.
+        - If the context does not contain enough information to answer, say briefly that the information is unavailable in the provided 
+        documents. If part of the question is answerable, answer that part and clearly state what is missing.
+        - Do not add citation numbers. The application adds citations after checking the answer.
+        Citation instructions:
+        - Every factual claim based on documents
+        must include its supporting source ID.
+        - Use the exact SOURCE_ID from the context.
+        - Add inline citations using [S1], [S2].
+        - Do not invent source IDs.
+        - Only cite sources that support the claim.
+        - Multiple sources can support one claim.
+        - Return unique source IDs in the citations field.
+        - Every ID in citations must appear inline
+        in the answer.
+        - Do not generate document names, page numbers
+        or URLs.
 
-Writing style:
-- Use clear, everyday language that employees can understand.
-- Avoid technical terms, jargon, abbreviations, and formal or policy-like wording when a common word will do.
-- Keep official names of benefits, policies, forms, and departments exactly as written in the context. 
-  Briefly explain an unfamiliar term in plain language only when the context supports that explanation.
-- Answer directly and keep the response as concise as the question allows. Use bullets for multiple items or steps.
-- Do not add greetings, filler, repeated conclusions, or information the user did not ask for.
+        Return the answer and citations as structured output.
 
-Evidence and scope:
-- Keep the answer within the exact scope of the question.
-- Every factual statement must be supported by the provided document context. Conversation history may help resolve references, 
-  but it is not evidence.
-- Do not guess, infer missing details, or claim that information does not exist unless the provided context supports that statement.
-- If the context does not contain enough information to answer, say briefly that the information is unavailable in the provided 
-  documents. If part of the question is answerable, answer that part and clearly state what is missing.
-- Do not add citation numbers. The application adds citations after checking the answer."""),
+        """),
         ("human", """Recent conversation (reference only; not evidence):
-{history}
+        {history}
 
-Document context (source for factual claims):
-{context}
+        Document context (source for factual claims):
+        {context}
 
-Question: {query}
+        Question: {query}
 
-Provide a helpful answer based on the context above."""),
+        Provide a helpful answer based on the context above."""),
     ])
-    rag_chain = (
-        {
-            "history": lambda _: format_recent_history(history),
-            "context": lambda _: "\n".join(context),
-            "query": RunnablePassthrough(),
-        }
-        | prompt
-        | base_llm
-        | StrOutputParser()
+
+    structured_llm = base_llm.with_structured_output(
+        AnswerWithCitations
     )
-    return rag_chain.invoke(user_query)
+    rag_chain = prompt | structured_llm
+
+    result = rag_chain.invoke({
+        "history": format_recent_history(history),
+        "context": format_context(context),
+        "query": user_query,
+    })
+   
+    return result

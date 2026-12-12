@@ -24,7 +24,6 @@ class Settings(BaseSettings):
     chat_model: str = "gpt-4o-mini"
     embedding_model: str = "text-embedding-3-small"
     reranker_model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
-    nli_model: str = "cross-encoder/nli-MiniLM2-L6-H768"
     model_device: str = "cpu"
     inference_batch_size: int = Field(default=32, gt=0)
 
