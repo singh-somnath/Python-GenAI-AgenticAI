@@ -1,91 +1,102 @@
 # Knowledge Desk
 
-This project answers questions from PDF and TXT files in the local `data/` folder.
-It uses BM25 and FAISS search, reranks the results, and shows numbered citations
-to retrieved sources. The React chat and terminal program use the same Python
-RAG service.
+Knowledge Desk answers questions using PDF and TXT files stored in the local `data/` folder. It combines keyword search (BM25) with meaning-based search (FAISS), reranks the results, and shows citations to the retrieved files. You can use it in the React web interface or from a terminal; both use the same Python RAG service.
 
-## How answers are built
+This is a local, single-user application. The API should stay bound to `127.0.0.1`. It has no sign-in or document-level access controls.
 
-1. The loader reads local PDF and TXT files, splits them into chunks, and keeps
-   each chunk's file name, page number when available, and chunk ID.
-2. FAISS semantic search and BM25 keyword search find candidate chunks. The
-   results are fused with reciprocal rank fusion, then reranked. The selected
-   full chunks are sent to answer generation to preserve their context.
-3. Follow-up questions use recent turns from the selected browser-saved
-   conversation to form a standalone search question. The answer still responds
-   to the user's original wording.
-4. The model drafts an answer from the retrieved context and adds source IDs such
-   as `[S1]`. The service maps those IDs to numbered citations such as `[1]` and
-   returns the matching file, page, and chunk metadata for display.
-5. If retrieval returns no context, the app says the information was not found.
-   Provider failures appear as errors rather than as not-found answers.
+## How answers are made
 
-The answer prompt asks the model to use only retrieved context, but citations
-are not independently checked for whether each source supports its claim. Use
-citations to trace answers to retrieved chunks and verify important answers in
-the original document.
+1. The app reads PDF and TXT files from `data/`, splits their text into overlapping chunks, and keeps the file name, page number when available, and chunk ID with each chunk.
+2. BM25 finds chunks by words, while FAISS finds chunks by meaning. The app combines both result lists and reranks the candidates before choosing context for the answer.
+3. For a follow-up question, recent conversation turns help rewrite the search query so references such as “it” or “that policy” are clearer. The answer is still written for the question you asked.
+4. The model is asked to answer from the retrieved text and mark sources with IDs such as `[S1]`. The app converts valid IDs into numbered citations and shows file, page, and chunk details.
+5. If search finds no context, the app says the information was not found. If the API or a model call fails, the app reports an error.
+
+Citations point to retrieved chunks, but the app does not independently check whether each cited chunk proves the nearby claim. Check important answers against the original document.
+
+## Requirements
+
+- Python 3.11 or newer
+- [`uv`](https://docs.astral.sh/uv/getting-started/installation/) for Python dependencies
+- Node.js and npm for the React interface
+- An OpenAI API key
+
+The reranking model is downloaded from Hugging Face the first time it is needed, so initial use needs network access.
 
 ## Setup
 
-1. Use Python 3.11 or newer and install the Python dependencies with `uv sync`.
-2. Copy `.env.example` to `.env` and add your OpenAI API key. Do not commit `.env`.
-   Backend defaults and validation live in `backend/settings.py`; environment
-   variables such as `RAG_CHAT_MODEL` override those defaults. Settings are
-   cached for the process, so restart the API after changing configuration.
-   Set `RAG_MAX_HISTORY_TURNS` to control how many completed turns the UI sends
-   and the API accepts (default: `8`, allowed range: `1`–`50`). This is separate from
-   `RAG_RECENT_MESSAGES`, which controls how much of that history the model uses.
-3. Put your PDF and TXT documents in `data/`. New files in this folder are
-   ignored by Git. Check any already tracked files before sharing this repo.
-4. Install the React dependencies with `cd frontend` then `npm install`.
+Run these commands from the project root in PowerShell:
 
-The reranking model downloads from Hugging Face on first use.
+```powershell
+uv sync
+Copy-Item .env.example .env
+```
 
-The documents and FAISS index remain on this computer. OpenAI receives document
-text for embeddings, plus retrieved context and conversation text for answers,
-follow-up query rewriting, and answers. Use only documents approved for this
-processing. The browser stores conversation text and citations in local storage;
-clearing the browser's site data removes those saved conversations.
+Open `.env` and replace the example value with your OpenAI API key. Do not commit `.env`.
 
-## Run
+Create the `data/` folder if it does not exist, then place your PDF and TXT files there. The app needs at least one readable supported document to answer questions. Unsupported or unreadable files are skipped. New files in `data/` are ignored by Git, but review any files already tracked by Git before sharing the repository.
 
-Start the Python API from the project root:
+Install the web interface dependencies:
+
+```powershell
+Set-Location frontend
+npm install
+Set-Location ..
+```
+
+Backend defaults and environment variable settings are listed in `backend/settings.py`. For example, `RAG_MAX_HISTORY_TURNS` sets how many completed turns the UI sends and the API accepts. It defaults to `8` and can be set from `1` to `50`. `RAG_RECENT_MESSAGES` separately controls how much of the supplied conversation the model uses. Settings are read when the Python process starts, so restart the API after changing them.
+
+## Run the app
+
+Open two PowerShell terminals in the project root.
+
+In the first terminal, start the API:
 
 ```powershell
 uv run uvicorn api.app:app --host 127.0.0.1 --port 8000
 ```
 
-API failure diagnostics are written to `logs/api.log`. The log rotates at about
-2 MB and keeps three previous files; generated log files are ignored by Git.
-
-In a second terminal, start React:
+In the second terminal, start the React interface:
 
 ```powershell
-cd frontend
+Set-Location frontend
 npm run dev
 ```
 
-Open the local URL printed by Vite. Conversations are saved in this browser and
-remain available after an API restart. Each chat request sends recent turns to
-the API so follow-up questions keep their context. There is no authentication
-or document-level access control, so keep the API bound to `127.0.0.1`. The
-React UI provides saved conversations, numbered sources, and connection or
-answer error feedback. Its main components are in `frontend/src/components/`.
+Open the local URL printed by Vite. Keep the API terminal running while using the web interface.
 
-The terminal version is available with `uv run python -m api.cli`.
+The API writes operational error details to `logs/api.log`. The file rotates at about 2 MB and keeps three older files. The log does not include question text or provider error messages; log files are ignored by Git.
 
-Python code is organized into `backend/` for the RAG pipeline and service, and
-`api/` for the HTTP API and terminal entry point.
+The browser saves conversations and citations in its local storage. They remain available after an API restart, and clearing the browser's site data deletes them. Each request sends recent turns to the API for follow-up questions; the API does not save browser conversation history. Terminal chat history lasts only while the Python process is running.
+
+To use the terminal interface instead, run this from the project root:
+
+```powershell
+uv run python -m api.cli
+```
+
+## Troubleshooting
+
+- **The app cannot connect:** Check that the API is running in the first terminal at `127.0.0.1:8000`.
+- **The API reports an answer error:** Check that `.env` contains a valid `OPENAI_API_KEY`, then review `logs/api.log` for safe diagnostic details.
+- **No useful sources appear:** Confirm that `data/` contains readable PDF or TXT files with relevant text. Scanned PDFs without extractable text may not produce searchable content.
+- **First startup is slow or fails during model setup:** Confirm network access so the reranking model can download from Hugging Face.
 
 ## Checks
+
+Run Python checks from the project root:
 
 ```powershell
 uv run python -m unittest discover -s tests -v
 uv run ruff check backend api tests
-cd frontend
+```
+
+Run the React type check and production build from `frontend/`:
+
+```powershell
+Set-Location frontend
+npm run typecheck
 npm run build
 ```
 
-Run these checks after making changes. A live end-to-end answer also needs
-verification with approved local documents and provider connectivity.
+These checks do not verify answer quality with a live model. For that, run the app with approved local documents and working provider access, then try supported, unsupported, and follow-up questions.
