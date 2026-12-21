@@ -57,24 +57,60 @@ Knowledge Desk/
 - Node.js 22 LTS and npm for the React interface
 - An OpenAI API key
 
-The reranking model is downloaded from Hugging Face the first time it is needed, so initial use needs network access.
+Internet access is needed to install packages, download the ranking model from Hugging Face, and use OpenAI. The OpenAI key needs access to the configured chat and embedding models and available usage credit. OpenAI usage may incur charges.
 
 ## Setup
 
-Run these commands from the project root in PowerShell:
+The following steps use PowerShell. Open a terminal in the `Knowledge Desk` project root before you begin.
+
+### 1. Install the Python dependencies
+
+Install Python and [`uv`](https://docs.astral.sh/uv/getting-started/installation/), then check that both commands are available:
+
+```powershell
+python --version
+uv --version
+```
+
+From the project root, install the backend dependencies:
 
 ```powershell
 uv sync
+```
+
+`uv sync` creates the local `.venv` environment and installs the Python packages defined in `pyproject.toml` using `uv.lock`. Run the Python commands in this guide with `uv run`; you do not need to activate the environment separately.
+
+### 2. Set the OpenAI API key
+
+From the project root, create your local settings file:
+
+```powershell
 Copy-Item .env.example .env
 ```
 
 Open `.env` and replace the example value with your OpenAI API key. Do not commit `.env`.
 
+### 3. Prepare the documents
+
 Create the `data/` folder if it does not exist, then place your PDF and TXT files there. The app needs at least one readable supported document to answer questions. Unsupported or unreadable files are skipped. New files in `data/` are ignored by Git, but review any files already tracked by Git before sharing the repository.
+
+The repository includes `data/Leave_Policy.pdf`, a fictional policy for testing. It is not real HR guidance. You can use it for the examples below.
 
 Documents are loaded when the API or terminal interface starts. Restart it after adding, changing, or removing documents. The saved FAISS index is reused when the documents and embedding model have not changed; otherwise, it is rebuilt.
 
-Install the web interface dependencies as described in [React frontend setup and architecture](#react-frontend-setup-and-architecture).
+### 4. Install the React frontend dependencies
+
+Install Node.js and npm, then run these commands from the project root:
+
+```powershell
+Set-Location frontend
+npm install
+Set-Location ..
+```
+
+This installs the packages listed in `frontend/package.json`. The final command returns you to the project root. You can check your installation with `node --version` and `npm --version`.
+
+### Optional settings
 
 Backend defaults and environment variable settings are listed in `backend/settings.py`. For example, `RAG_MAX_HISTORY_TURNS` sets how many completed turns the UI sends and the API accepts. It defaults to `8` and can be set from `1` to `50`. `RAG_RECENT_MESSAGES` separately controls how much of the supplied conversation the model uses. Settings are read when the Python process starts, so restart the API after changing them.
 
@@ -95,7 +131,9 @@ Set-Location frontend
 npm run dev
 ```
 
-Open the local URL printed by Vite. Keep the API terminal running while using the web interface.
+Wait for the API terminal to show that startup is complete, then open the local URL printed by Vite. The first startup may take longer while the app downloads a model and prepares the document search index. Keep both terminals running while using the web interface.
+
+To check the backend on its own, open `http://127.0.0.1:8000/api/health` in a browser after startup. A ready response shows `"status": "ready"`. To stop the app, press `Ctrl+C` in each terminal.
 
 The API writes operational error details to `logs/api.log`. The file rotates at about 2 MB and keeps three older files. The log does not include question text or provider error messages; log files are ignored by Git.
 
@@ -109,18 +147,29 @@ uv run python -m api.cli
 
 Type a question at the prompt. Enter `reset` to clear the terminal conversation or `exit` to quit.
 
-## React frontend setup and architecture
+## Test the full app
 
-The web interface uses React, TypeScript, and Vite. Install Node.js and npm, then install the frontend dependencies from the project root:
+Complete setup and start both the API and the web interface. The examples below use the included fictional `Leave_Policy.pdf`. Answers can vary, so check each answer against the document rather than expecting the same wording.
+
+1. **Ask a question:** Enter “How many annual leave days are available each year?” The policy says 24 working days. Check that the answer refers to the policy and gives a source.
+2. **Ask a follow-up:** In the same conversation, ask “How many can be carried over?” The policy allows up to 10 unused annual leave days to carry over, to be used by 31 March. Check that the answer understands the earlier question.
+3. **Review the source:** Match the numbered reference in the answer with the source details in the interface. Open the original PDF and check the relevant page and passage.
+4. **Ask about missing information:** Ask “What is the company's travel reimbursement limit?” The sample leave policy does not specify one. Check that the app does not invent an amount. A lack of useful search results or an unclear answer can also reveal a limitation to investigate.
+5. **Try saved conversations:** Start a new conversation, then return to the earlier one from the sidebar. Refresh the page and check that the saved conversation is still there. Clear the selected conversation and confirm it is removed.
+6. **Try another document:** Add a readable PDF or TXT file to `data/`, restart the API, and ask a question answered by that file. Check the answer and source against the document. Use a document approved for sharing with OpenAI.
+7. **Check connection feedback:** Stop the API, then send a question or use the connection retry option. Check that the interface reports a connection problem. Restart the API before continuing.
+
+The terminal interface can also be tested with the first two questions. Enter `reset` to clear its conversation and `exit` to close it. Terminal history is not saved after the process ends.
+
+The app uses model-generated answers, so a citation alone does not prove an answer is correct. Review answers against the source, especially when testing missing information or follow-up questions.
+
+## React frontend architecture
+
+The web interface uses React, TypeScript, and Vite.
 
 Node.js 22 LTS is recommended to match the current development environment (version 22.24.0). Install a current patch release from the [Node.js website](https://nodejs.org/). npm comes with Node.js. The project does not currently enforce a Node.js version. Check your installation with `node --version` and `npm --version`. See the [Node.js release schedule](https://nodejs.org/en/about/previous-releases) for supported versions.
 
-```powershell
-Set-Location frontend
-npm install
-```
-
-To start the development server, run `npm run dev` in the same `frontend/` directory and open the URL printed in the terminal. Start the Python API in a separate terminal as shown in [Run the app](#run-the-app); the interface needs it to answer questions.
+See [Run the app](#run-the-app) to start the frontend and Python API.
 
 The main frontend files have these roles:
 
