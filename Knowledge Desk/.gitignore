@@ -1,2 +1,16 @@
-# Runtime API diagnostics are local and may contain operational metadata.
+# Local credentials and Python environment.
+.env
+.venv/
+
+# Generated Python files and tool caches.
+__pycache__/
+*.py[cod]
+.ruff_cache/
+
+# Generated search index and API logs.
+store/
 logs/
+
+# Frontend dependencies and build output.
+frontend/node_modules/
+frontend/dist/

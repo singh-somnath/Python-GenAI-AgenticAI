@@ -160,4 +160,7 @@ These checks do not verify answer quality with a live model. For that, run the a
 
 ## Contact
 
-For help with setup, access, or application issues, contact your project's maintainer or your internal IT support team. Add the appropriate team name and contact details here when they are available.
+For help with setup, access, or application issues, contact Somnath Singh:
+
+- Email: [me.somnath.singh@gmail.com](mailto:me.somnath.singh@gmail.com)
+- Phone: 7980229392
