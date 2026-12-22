@@ -72,13 +72,27 @@ python --version
 uv --version
 ```
 
-From the project root, install the backend dependencies:
+Choose one of the following setup options from the project root.
+
+#### Option A — Use `uv sync` (recommended)
 
 ```powershell
 uv sync
 ```
 
-`uv sync` creates the local `.venv` environment and installs the Python packages defined in `pyproject.toml` using `uv.lock`. Run the Python commands in this guide with `uv run`; you do not need to activate the environment separately.
+`uv sync` creates the local `.venv` environment and installs the Python packages defined in `pyproject.toml` using `uv.lock`. Use the `uv run` commands below without activating the environment.
+
+#### Option B — Create the environment manually with `uv venv`
+
+If you already have a Python 3.11 `.venv` for this project, skip the first command.
+
+```powershell
+uv venv --python 3.11
+.\.venv\Scripts\Activate.ps1
+uv pip install -r requirements.txt
+```
+
+In each new PowerShell terminal, run `.\.venv\Scripts\Activate.ps1` from the project root before running Python commands. Use the Option B commands below to avoid having `uv run` automatically sync the environment with `uv.lock`.
 
 ### 2. Set the OpenAI API key
 
@@ -124,6 +138,12 @@ In the first terminal, start the API:
 uv run uvicorn api.app:app --host 127.0.0.1 --port 8000
 ```
 
+For Option B, start the API from the activated environment instead.
+
+```powershell
+python -m uvicorn api.app:app --host 127.0.0.1 --port 8000
+```
+
 In the second terminal, start the React interface:
 
 ```powershell
@@ -143,6 +163,12 @@ To use the terminal interface instead, run this from the project root:
 
 ```powershell
 uv run python -m api.cli
+```
+
+For Option B, use the activated environment instead.
+
+```powershell
+python -m api.cli
 ```
 
 Type a question at the prompt. Enter `reset` to clear the terminal conversation or `exit` to quit.
@@ -195,6 +221,12 @@ Run the Python lint check from the project root:
 
 ```powershell
 uv run ruff check backend api
+```
+
+For Option B, run Ruff in the activated environment instead.
+
+```powershell
+ruff check backend api
 ```
 
 Run the React type check and production build from `frontend/`:
