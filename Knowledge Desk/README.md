@@ -72,27 +72,13 @@ python --version
 uv --version
 ```
 
-Choose one of the following setup options from the project root.
-
-#### Option A — Use `uv sync` (recommended)
+From the project root, install the backend dependencies:
 
 ```powershell
 uv sync
 ```
 
-`uv sync` creates the local `.venv` environment and installs the Python packages defined in `pyproject.toml` using `uv.lock`. Use the `uv run` commands below without activating the environment.
-
-#### Option B — Create the environment manually with `uv venv`
-
-If you already have a Python 3.11 `.venv` for this project, skip the first command.
-
-```powershell
-uv venv --python 3.11
-.\.venv\Scripts\Activate.ps1
-uv pip install -r requirements.txt
-```
-
-In each new PowerShell terminal, run `.\.venv\Scripts\Activate.ps1` from the project root before running Python commands. Use the Option B commands below to avoid having `uv run` automatically sync the environment with `uv.lock`.
+`uv sync` creates the local `.venv` environment and installs the Python packages defined in `pyproject.toml` using `uv.lock`. Run the Python commands in this guide with `uv run`; you do not need to activate the environment separately.
 
 ### 2. Set the OpenAI API key
 
@@ -124,10 +110,6 @@ Set-Location ..
 
 This installs the packages listed in `frontend/package.json`. The final command returns you to the project root. You can check your installation with `node --version` and `npm --version`.
 
-### Optional settings
-
-Backend defaults and environment variable settings are listed in `backend/settings.py`. For example, `RAG_MAX_HISTORY_TURNS` sets how many completed turns the UI sends and the API accepts. It defaults to `8` and can be set from `1` to `50`. `RAG_RECENT_MESSAGES` separately controls how much of the supplied conversation the model uses. Settings are read when the Python process starts, so restart the API after changing them.
-
 ## Run the app
 
 Open two PowerShell terminals in the project root.
@@ -136,12 +118,6 @@ In the first terminal, start the API:
 
 ```powershell
 uv run uvicorn api.app:app --host 127.0.0.1 --port 8000
-```
-
-For Option B, start the API from the activated environment instead.
-
-```powershell
-python -m uvicorn api.app:app --host 127.0.0.1 --port 8000
 ```
 
 In the second terminal, start the React interface:
@@ -165,12 +141,6 @@ To use the terminal interface instead, run this from the project root:
 uv run python -m api.cli
 ```
 
-For Option B, use the activated environment instead.
-
-```powershell
-python -m api.cli
-```
-
 Type a question at the prompt. Enter `reset` to clear the terminal conversation or `exit` to quit.
 
 ## Test the full app
@@ -182,12 +152,9 @@ Complete setup and start both the API and the web interface. The examples below 
 3. **Review the source:** Match the numbered reference in the answer with the source details in the interface. Open the original PDF and check the relevant page and passage.
 4. **Ask about missing information:** Ask “What is the company's travel reimbursement limit?” The sample leave policy does not specify one. Check that the app does not invent an amount. A lack of useful search results or an unclear answer can also reveal a limitation to investigate.
 5. **Try saved conversations:** Start a new conversation, then return to the earlier one from the sidebar. Refresh the page and check that the saved conversation is still there. Clear the selected conversation and confirm it is removed.
-6. **Try another document:** Add a readable PDF or TXT file to `data/`, restart the API, and ask a question answered by that file. Check the answer and source against the document. Use a document approved for sharing with OpenAI.
-7. **Check connection feedback:** Stop the API, then send a question or use the connection retry option. Check that the interface reports a connection problem. Restart the API before continuing.
 
 The terminal interface can also be tested with the first two questions. Enter `reset` to clear its conversation and `exit` to close it. Terminal history is not saved after the process ends.
 
-The app uses model-generated answers, so a citation alone does not prove an answer is correct. Review answers against the source, especially when testing missing information or follow-up questions.
 
 ## React frontend architecture
 
@@ -221,12 +188,6 @@ Run the Python lint check from the project root:
 
 ```powershell
 uv run ruff check backend api
-```
-
-For Option B, run Ruff in the activated environment instead.
-
-```powershell
-ruff check backend api
 ```
 
 Run the React type check and production build from `frontend/`:
